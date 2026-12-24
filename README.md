@@ -179,8 +179,9 @@ reload on <http://localhost:5173>.
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
 │   ├── DataPanel.jsx    Records of the selected table (search, pagination)
+│   ├── theme.config.js  Colors, separator width, corner radius
 │   ├── ui/              Standard components: View, Toolbar, Button, Icon, SplitPane,
-│   │                    with the design tokens (tokens.css) and their styles (ui.css)
+│   │                    Workspace (the split layout); independent of this app
 │   ├── MigrationPanel.jsx, DiffView.jsx, diff.js  Migration history and schema diff
 │   ├── RelationEdge.jsx A foreign-key line, anchored to its column rows
 │   ├── layout.js        ELK layout and edge routing (in a Web Worker)

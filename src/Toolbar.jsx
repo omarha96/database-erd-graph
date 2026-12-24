@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarLine, ToolbarValue } from './ui/Toolbar.jsx';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarLine, ToolbarValue } from './ui/index.js';
 
 export default function AppToolbar({
   databases, selectedDatabase, onSelectDatabase, connectionLabel, connected, onToggleConnectionMenu,

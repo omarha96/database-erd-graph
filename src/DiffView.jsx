@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react';
-import View, { ViewBody } from './ui/View.jsx';
+import { View, ViewBody } from './ui/index.js';
 
 /**
  * DiffView - Unified diff panel showing Git-style diff output

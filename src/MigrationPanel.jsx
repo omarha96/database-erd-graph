@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import View, { ViewBody } from './ui/View.jsx';
-import { Button, IconButton } from './ui/Button.jsx';
+import { Button, IconButton, View, ViewBody } from './ui/index.js';
 
 /* Migration history pane: generates the history of the open database
    (POST /api/migrations; the server finds the migration files itself), lists

@@ -1,4 +1,21 @@
-/* Styles of the standard components in this folder. */
+/* Styles of the standard components in this folder. Colors and sizes are
+   CSS variables set by applyTheme() from theme.config.js. */
+:root { --shadow-view: 0 1px 2px rgba(15, 23, 42, 0.06); --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.18); }
+[data-mode="dark"] { --shadow-view: none; --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5); }
+
+html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { background: var(--app-background); color: var(--text); }
+button { color: var(--text); font: inherit; }
+
+/* ---------- Workspace ---------- */
+.ui-workspace { display: flex; flex-direction: column; height: 100dvh; box-sizing: border-box; padding: var(--separator); }
+.ui-workspace.compact { --separator: var(--separator-compact); }
+.ui-workspace-views { flex: 1 1 auto; min-height: 0; margin-bottom: var(--separator); display: flex; flex-direction: column; }
+.ui-workspace-row { flex: 1 1 0; display: flex; }
+.ui-workspace.compact .ui-workspace-row { flex-direction: column; }
+.ui-workspace-main { flex: 1 1 0; min-width: 0; }
+.ui-workspace-footer { flex: 0 0 auto; padding-top: 6px; color: var(--text-muted); font-size: 12px; text-align: center; user-select: none; }
+.ui-workspace.compact .ui-workspace-footer { display: none; }
 
 .ui-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -20,7 +37,7 @@
   transition: background-color .15s ease, color .15s ease;
 }
 .ui-icon-button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
-.ui-icon-button.active, .ui-icon-button.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.ui-icon-button.active, .ui-icon-button.active:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
 .ui-icon-button:disabled { opacity: .4; cursor: default; }
 
 .ui-button { border: 0; font: inherit; cursor: pointer; }
@@ -153,23 +170,22 @@
 }
 .ui-toolbar [data-tooltip]:is(:hover, :focus-visible)::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .25s; }
 
-@media (max-width: 760px) {
-  .ui-toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 6px; }
-  .ui-toolbar-line {
-    display: flex;
-    justify-content: safe center;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-  }
-  .ui-toolbar-line::-webkit-scrollbar { display: none; }
-  .ui-toolbar-group { padding: 0 8px; }
-  .ui-toolbar-line:nth-child(n) > .ui-toolbar-group:first-child { padding-left: 0; }
-  .ui-toolbar-line:nth-child(n) > .ui-toolbar-group:first-child::before { display: none; }
-  .ui-toolbar-group:last-child { padding-right: 0; }
-  /* A scrolling line would clip them. */
-  .ui-toolbar [data-tooltip]::after { display: none; }
+/* Compact: each line is one scrollable row. */
+.ui-workspace.compact .ui-toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 6px; }
+.ui-workspace.compact .ui-toolbar-line {
+  display: flex;
+  justify-content: safe center;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
+.ui-workspace.compact .ui-toolbar-line::-webkit-scrollbar { display: none; }
+.ui-workspace.compact .ui-toolbar-group { padding: 0 8px; }
+.ui-workspace.compact .ui-toolbar-line:nth-child(n) > .ui-toolbar-group:first-child { padding-left: 0; }
+.ui-workspace.compact .ui-toolbar-line:nth-child(n) > .ui-toolbar-group:first-child::before { display: none; }
+.ui-workspace.compact .ui-toolbar-group:last-child { padding-right: 0; }
+/* A scrolling line would clip them. */
+.ui-workspace.compact .ui-toolbar [data-tooltip]::after { display: none; }
 
 /* ---------- SplitPane ---------- */
 .ui-split-pane { flex: 0 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
@@ -178,7 +194,7 @@
 .ui-split-pane.dragging { transition: none; }
 .ui-split-content { box-sizing: border-box; width: 100%; height: 100%; }
 .ui-split-divider {
-  flex: 0 0 var(--gap);
+  flex: 0 0 var(--separator);
   position: relative;
   display: flex;
   align-items: center;
@@ -193,20 +209,19 @@
 .ui-split-divider::after {
   content: '';
   border-radius: 999px;
-  background: var(--divider);
+  background: var(--handle);
   transition: width .15s ease, height .15s ease, background-color .15s ease;
 }
-.ui-split-divider.column::after { width: 44px; height: 4px; }
-.ui-split-divider.row::after { width: 4px; height: 44px; }
+.ui-split-divider.column::after { width: 44px; height: min(4px, var(--separator)); }
+.ui-split-divider.row::after { width: min(4px, var(--separator)); height: 44px; }
 .ui-split-divider:is(:hover, :active, :focus-visible)::after { background: var(--accent); }
 .ui-split-divider.column:is(:hover, :active, :focus-visible)::after { width: 72px; }
 .ui-split-divider.row:is(:hover, :active, :focus-visible)::after { height: 72px; }
 .ui-split-divider:focus-visible { outline: none; }
 .ui-split-divider.hidden { flex-basis: 0; opacity: 0; pointer-events: none; overflow: hidden; }
-/* The gap is thin; give fingers a larger target over the canvas side. */
-@media (pointer: coarse) {
-  .ui-split-divider:not(.hidden) { flex-basis: 18px; }
-  .ui-split-divider.column::before { content: ''; position: absolute; inset: -10px 0 0; }
-  .ui-split-divider.row::before { content: ''; position: absolute; inset: 0 0 0 -10px; }
-}
+/* The grab area stays usable however thin the separator is. */
+.ui-split-divider { --grab: 12px; z-index: 1; }
+@media (pointer: coarse) { .ui-split-divider { --grab: 28px; } }
+.ui-split-divider::before { content: ''; position: absolute; inset: min(0px, (var(--separator) - var(--grab)) / 2) 0; }
+.ui-split-divider.row::before { inset: 0 min(0px, (var(--separator) - var(--grab)) / 2); }
 @media (prefers-reduced-motion: reduce) { .ui-split-pane, .ui-split-divider { transition: none; } }

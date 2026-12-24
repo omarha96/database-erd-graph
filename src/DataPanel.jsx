@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import View, { ViewBody, ViewMessage } from './ui/View.jsx';
-import { Button, IconButton } from './ui/Button.jsx';
+import { Button, IconButton, View, ViewBody, ViewMessage } from './ui/index.js';
 
 const PAGE_SIZES = [25, 50, 100, 200];
 const SEARCH_DELAY_MS = 300;

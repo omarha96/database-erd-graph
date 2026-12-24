@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from './ui/Button.jsx';
+import { Button } from './ui/index.js';
 import { readSavedServers, removeSavedServer } from './connection.js';
 
 /* Fixed-position popover below (or above, if it would overflow) an
