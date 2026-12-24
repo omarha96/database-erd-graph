@@ -68,7 +68,7 @@ export default function SplitPane({
   return (
     <>
       <div
-        className={`split-divider ${direction}${open ? '' : ' hidden'}`}
+        className={`ui-split-divider ${direction}${open ? '' : ' hidden'}`}
         role="separator"
         aria-orientation={row ? 'vertical' : 'horizontal'}
         aria-label={`Resize ${label}`}
@@ -85,8 +85,8 @@ export default function SplitPane({
         onDoubleClick={() => settle(true, defaultSize)}
         onKeyDown={onKeyDown}
       />
-      <div id={id} ref={paneRef} className={`split-pane ${direction}`} style={{ [dimension]: cssSize(open, size) }} inert={!open}>
-        <div className="split-content" style={row ? { minWidth: minSize } : { minHeight: minSize }}>{children}</div>
+      <div id={id} ref={paneRef} className={`ui-split-pane ${direction}`} style={{ [dimension]: cssSize(open, size) }} inert={!open}>
+        <div className="ui-split-content" style={row ? { minWidth: minSize } : { minHeight: minSize }}>{children}</div>
       </div>
     </>
   );

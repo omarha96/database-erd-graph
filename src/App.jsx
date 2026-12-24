@@ -11,7 +11,8 @@ import { exportViewPng } from './capture.js';
 import { exportDiagramVectorPdf } from './pdfExport.js';
 import { maxFittingFontSize, previewFontReady, previewFontSize } from './previewFont.js';
 import DataPanel from './DataPanel.jsx';
-import SplitPane from './SplitPane.jsx';
+import SplitPane from './ui/SplitPane.jsx';
+import View from './ui/View.jsx';
 import Toolbar from './Toolbar.jsx';
 import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
@@ -483,7 +484,7 @@ export default function App() {
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (t.closest?.('.split-pane')) return; // arrows scroll the pane there
+      if (t.closest?.('.ui-split-pane')) return; // arrows scroll the pane there
       // React Flow selects the focused table on Enter/Space; show its records too.
       if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('.react-flow__node')) { showData(t.dataset.id); return; }
       const vp = getViewport();
@@ -557,15 +558,16 @@ export default function App() {
   }, []);
 
   return (
-    <div id="erd-wrap" data-view-mode={source.kind === 'sample' ? 'placeholder' : 'live'}>
+    <div id="app">
       <h1 className="sr-only">Database ERD viewer</h1>
       {/* The views share the space above the toolbar, each behind a draggable divider. */}
       <div id="views">
         <div id="canvas-row" ref={canvasRowRef} style={{ minHeight: `min(${canvasRowMin}px, 45%)` }}>
-          <div
-            id="erd-viewport"
+          <View
+            id="canvas"
             ref={viewportRef}
-            className={namesPreview ? 'names-preview' : undefined}
+            aria-label="Diagram"
+            className={[source.kind === 'sample' && 'placeholder', namesPreview && 'names-preview'].filter(Boolean).join(' ')}
             style={previewFont ? { '--preview-font': `${previewFont}px` } : undefined}
           >
             <ErdActions.Provider value={actions}>
@@ -602,7 +604,7 @@ export default function App() {
             {source.kind === 'sample' && (
               <div id="placeholder-banner">Sample data — not a real schema. Pick a database below to load your actual tables.</div>
             )}
-          </div>
+          </View>
           <SplitPane
             id="migration-pane"
             label="migrations"

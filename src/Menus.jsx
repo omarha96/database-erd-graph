@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from './ui/Button.jsx';
 import { readSavedServers, removeSavedServer } from './connection.js';
 
 /* Fixed-position popover below (or above, if it would overflow) an
@@ -139,6 +140,7 @@ export function ConnectionMenu({ anchor, initial, defaults, connected, databaseC
         <label>
           <span>Server</span>
           <input
+            className="ui-input"
             value={form.server}
             onChange={set('server')}
             placeholder={envServer || 'host:port or postgres://…'}
@@ -149,12 +151,13 @@ export function ConnectionMenu({ anchor, initial, defaults, connected, databaseC
         </label>
         <label>
           <span>Username</span>
-          <input value={form.user} onChange={set('user')} placeholder={defaults?.user || 'postgres'} autoComplete="username" spellCheck={false} />
+          <input className="ui-input" value={form.user} onChange={set('user')} placeholder={defaults?.user || 'postgres'} autoComplete="username" spellCheck={false} />
         </label>
         <label>
           <span>Password</span>
           <input
             type="password"
+            className="ui-input"
             value={form.password}
             onChange={set('password')}
             placeholder={usesEnvPassword ? 'from .env' : ''}
@@ -168,11 +171,11 @@ export function ConnectionMenu({ anchor, initial, defaults, connected, databaseC
         {status && <div className={`connection-status ${status.ok ? 'ok' : 'error'}`} role="status">{status.text}</div>}
         <div className="connection-actions">
           {defaults && (
-            <button type="button" className="link-btn" onClick={() => { setForm(onReset()); setStatus(null); }}>
+            <Button variant="link" onClick={() => { setForm(onReset()); setStatus(null); }}>
               Reset to .env defaults
-            </button>
+            </Button>
           )}
-          <button type="submit" className="primary-btn" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
+          <Button type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</Button>
         </div>
         <p className="connection-note">Servers you connect to are saved in this browser (server, username, SSL); passwords are not.</p>
       </form>

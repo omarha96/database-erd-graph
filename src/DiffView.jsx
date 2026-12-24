@@ -1,4 +1,5 @@
 import { useRef, useEffect } from 'react';
+import View, { ViewBody } from './ui/View.jsx';
 
 /**
  * DiffView - Unified diff panel showing Git-style diff output
@@ -20,70 +21,33 @@ export default function DiffView({
 
   const summary = getDiffSummary(diffResult);
 
+  const counts = [
+    ['added', `+${summary.tablesAdded} tables`, summary.tablesAdded],
+    ['removed', `-${summary.tablesRemoved} tables`, summary.tablesRemoved],
+    ['modified', `~${summary.tablesModified} tables`, summary.tablesModified],
+    ['added', `+${summary.relationshipsAdded} rels`, summary.relationshipsAdded],
+    ['removed', `-${summary.relationshipsRemoved} rels`, summary.relationshipsRemoved],
+  ].filter(([, , count]) => count > 0);
+
   return (
-    <div
-      id="diff-panel"
-      role="region"
+    <View
+      title="Schema diff"
+      subtitle={`${fromMigration?.name} → ${toMigration?.name}`}
+      actions={counts.map(([kind, text]) => (
+        <span key={text} className="diff-summary-item"><span className={`diff-summary-dot ${kind}`} aria-hidden="true" />{text}</span>
+      ))}
+      onClose={onClose}
+      closeLabel="Close diff"
       aria-label="Schema diff"
     >
-      {/* Header */}
-      <div className="diff-panel-header">
-        <div>
-          <div className="diff-panel-title">
-            Schema Diff: <span style={{ fontWeight: 'normal', color: 'var(--fb-text-sec)' }}>{fromMigration?.id}</span> → <span style={{ fontWeight: 'normal', color: 'var(--fb-text-sec)' }}>{toMigration?.id}</span>
-          </div>
-          <div className="diff-panel-names">
-            {fromMigration?.name} → {toMigration?.name}
-          </div>
-        </div>
-        <div className="diff-panel-summary">
-          {summary.tablesAdded > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot added" aria-hidden="true"></span>
-              +{summary.tablesAdded} tables
-            </span>
-          )}
-          {summary.tablesRemoved > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot removed" aria-hidden="true"></span>
-              -{summary.tablesRemoved} tables
-            </span>
-          )}
-          {summary.tablesModified > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot modified" aria-hidden="true"></span>
-              ~{summary.tablesModified} tables
-            </span>
-          )}
-          {summary.relationshipsAdded > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot added" aria-hidden="true"></span>
-              +{summary.relationshipsAdded} rels
-            </span>
-          )}
-          {summary.relationshipsRemoved > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot removed" aria-hidden="true"></span>
-              -{summary.relationshipsRemoved} rels
-            </span>
-          )}
-        </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close diff panel" title="Close">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      {/* Diff Content */}
-      <div className="diff-panel-content" ref={contentRef} role="region" aria-label="Changes" tabIndex={0}>
+      <ViewBody ref={contentRef} className="diff-lines" role="region" aria-label="Changes" tabIndex={0}>
         {renderDiffLines(diffResult, onNavigateToTable).map((line, i) => (
-          <div key={i} className={`diff-line ${line.className}`} onClick={line.onClick}>
+          <div key={i} className={`diff-line ${line.className}${line.onClick ? ' clickable' : ''}`} onClick={line.onClick}>
             {line.prefix}{line.text}
           </div>
         ))}
-      </div>
-    </div>
+      </ViewBody>
+    </View>
   );
 }
 

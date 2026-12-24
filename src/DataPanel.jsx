@@ -1,11 +1,11 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import View, { ViewBody, ViewMessage } from './ui/View.jsx';
+import { Button, IconButton } from './ui/Button.jsx';
 
 const PAGE_SIZES = [25, 50, 100, 200];
 const SEARCH_DELAY_MS = 300;
 const NUMERIC = /^(smallint|integer|bigint|numeric|real|double precision|money)/;
 const fmt = (n) => n.toLocaleString();
-
-const Icon = ({ d }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
 
 /* Memoized so typing in the search box doesn't re-render every cell. */
 const Grid = memo(function Grid({ result }) {
@@ -95,82 +95,88 @@ function DataPanel({ table, fetchRows: fetcher, snapshot, onClose }) {
   const first = page * pageSize + 1;
   const busy = loading || !!error || !result;
 
-  return (
-    <section id="data-panel" aria-label={table ? `Records of ${table}` : 'Records'} onKeyDown={onKeyDown}>
-      <div className="data-header">
-        <h2 title={table ?? undefined}>{table ?? 'Records'}</h2>
-        {result && !error && <span className="data-count">{total}{query.search ? ' matching' : ''} record{result.total === 1 ? '' : 's'}</span>}
-        {fetchRows && (
-          <div className={`data-search${searchOpen ? ' open' : ''}`} role="search">
-            <input
-              ref={inputRef}
-              type="search"
-              tabIndex={searchOpen ? 0 : -1}
-              onFocus={() => setSearchOpen(true)}
-              onBlur={() => { if (!input) setSearchOpen(false); }}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Search all columns…"
-              aria-label={`Search records of ${table}`}
-              spellCheck={false}
-            />
-            <button
-              ref={searchButtonRef}
-              type="button"
-              className={`data-btn${searchOpen ? ' active' : ''}`}
-              aria-label={searchOpen ? 'Close search' : 'Search records'}
-              aria-expanded={searchOpen}
-              title={searchOpen ? 'Clear and close the search' : 'Search all columns'}
-              onMouseDown={(e) => e.preventDefault()} // keep focus: a blur would collapse the box before the click
-              onClick={toggleSearch}
-            >
-              <Icon d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5" />
-            </button>
-          </div>
-        )}
-        <button type="button" className="data-btn" aria-label="Close panel" title="Hide records" onClick={onClose}><Icon d="M6 6l12 12M18 6L6 18" /></button>
-      </div>
+  const search = fetchRows && (
+    <div className={`data-search${searchOpen ? ' open' : ''}`} role="search">
+      <input
+        ref={inputRef}
+        type="search"
+        className="ui-input"
+        tabIndex={searchOpen ? 0 : -1}
+        onFocus={() => setSearchOpen(true)}
+        onBlur={() => { if (!input) setSearchOpen(false); }}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="Search all columns…"
+        aria-label={`Search records of ${table}`}
+        spellCheck={false}
+      />
+      <IconButton
+        ref={searchButtonRef}
+        label={searchOpen ? 'Close search' : 'Search records'}
+        title={searchOpen ? 'Clear and close the search' : 'Search all columns'}
+        icon="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5"
+        active={searchOpen}
+        aria-expanded={searchOpen}
+        onMouseDown={(e) => e.preventDefault()} // keep focus: a blur would collapse the box before the click
+        onClick={toggleSearch}
+      />
+    </div>
+  );
 
-      <div className={`data-scroll${loading && result ? ' loading' : ''}`} tabIndex={0} role="region" aria-label="Records" aria-busy={loading} key={`${page}:${pageSize}`}>
+  const pagination = fetchRows && (
+    <>
+      <label className="data-page-size">
+        Rows per page
+        <select className="ui-input" value={query.pageSize} onChange={(e) => setQuery((q) => ({ ...q, pageSize: Number(e.target.value), page: 0 }))}>
+          {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <span className="data-range" aria-live="polite">
+        {result?.rows.length && !error ? `${fmt(first)}–${fmt(first + result.rows.length - 1)} of ${total}` : ''}
+      </span>
+      <div className="data-pager" role="group" aria-label="Pages">
+        <IconButton label="First page" icon="M18 6l-6 6 6 6M7 6v12" disabled={busy || page === 0} onClick={() => goTo(0)} />
+        <IconButton label="Previous page" icon="M15 6l-6 6 6 6" disabled={busy || page === 0} onClick={() => goTo(page - 1)} />
+        <span>Page {fmt(page + 1)}{result && !result.totalCapped ? ` of ${fmt(lastPage + 1)}` : ''}</span>
+        <IconButton label="Next page" icon="M9 6l6 6-6 6" disabled={busy || !result.hasMore} onClick={() => goTo(page + 1)} />
+        <IconButton label="Last page" icon="M6 6l6 6-6 6M17 6v12" disabled={busy || result.totalCapped || page >= lastPage} onClick={() => goTo(lastPage)} />
+      </div>
+    </>
+  );
+
+  return (
+    <View
+      title={table ?? 'Records'}
+      subtitle={result && !error && `${total}${query.search ? ' matching' : ''} record${result.total === 1 ? '' : 's'}`}
+      actions={search}
+      footer={pagination}
+      onClose={onClose}
+      closeLabel="Close records"
+      aria-label={table ? `Records of ${table}` : 'Records'}
+      onKeyDown={onKeyDown}
+    >
+      {/* The key starts each page scrolled to the top. */}
+      <ViewBody key={`${page}:${pageSize}`} className={`data-body${loading && result ? ' loading' : ''}`} tabIndex={0} role="region" aria-label="Rows" aria-busy={loading}>
         {!fetchRows && (
-          <div className="data-message">
-            {fetcher ? 'Click a table in the diagram to see its records.' : snapshot ? 'Migration snapshots have no records. Go back to the live schema to see them.' : 'This diagram isn’t connected to a database. Pick a database below to see its records.'}
-          </div>
+          <ViewMessage>
+            {fetcher ? 'Click a table in the diagram to see its records.'
+              : snapshot ? 'Migration snapshots have no records. Go back to the live schema to see them.'
+                : 'This diagram isn’t connected to a database. Pick a database below to see its records.'}
+          </ViewMessage>
         )}
         {error && (
-          <div className="data-message" role="alert">
+          <ViewMessage role="alert">
             <span className="connection-status error">Could not load records: {error}</span>
-            <button type="button" className="link-btn" onClick={() => setQuery((q) => ({ ...q }))}>Try again</button>
-          </div>
+            <Button variant="link" onClick={() => setQuery((q) => ({ ...q }))}>Try again</Button>
+          </ViewMessage>
         )}
-        {!error && loading && !result && <div className="data-message"><div className="loading-spinner" aria-hidden="true" />Loading records…</div>}
+        {!error && loading && !result && <ViewMessage><div className="loading-spinner" aria-hidden="true" />Loading records…</ViewMessage>}
         {!error && result && <Grid result={result} />}
         {!error && result?.rows.length === 0 && (
-          <div className="data-message">{query.search ? `No records match “${query.search}”.` : page > 0 ? 'No more records.' : 'This table is empty.'}</div>
+          <ViewMessage>{query.search ? `No records match “${query.search}”.` : page > 0 ? 'No more records.' : 'This table is empty.'}</ViewMessage>
         )}
-      </div>
-
-      {fetchRows && (
-        <div className="data-footer">
-          <label>
-            Rows per page
-            <select value={query.pageSize} onChange={(e) => setQuery((q) => ({ ...q, pageSize: Number(e.target.value), page: 0 }))}>
-              {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <span className="data-range" aria-live="polite">
-            {result?.rows.length && !error ? `${fmt(first)}–${fmt(first + result.rows.length - 1)} of ${total}` : ''}
-          </span>
-          <div className="data-pager" role="group" aria-label="Pages">
-            <button type="button" className="data-btn" aria-label="First page" title="First page" disabled={busy || page === 0} onClick={() => goTo(0)}><Icon d="M18 6l-6 6 6 6M7 6v12" /></button>
-            <button type="button" className="data-btn" aria-label="Previous page" title="Previous page" disabled={busy || page === 0} onClick={() => goTo(page - 1)}><Icon d="M15 6l-6 6 6 6" /></button>
-            <span>Page {fmt(page + 1)}{result && !result.totalCapped ? ` of ${fmt(lastPage + 1)}` : ''}</span>
-            <button type="button" className="data-btn" aria-label="Next page" title="Next page" disabled={busy || !result.hasMore} onClick={() => goTo(page + 1)}><Icon d="M9 6l6 6-6 6" /></button>
-            <button type="button" className="data-btn" aria-label="Last page" title="Last page" disabled={busy || result.totalCapped || page >= lastPage} onClick={() => goTo(lastPage)}><Icon d="M6 6l6 6-6 6M17 6v12" /></button>
-          </div>
-        </div>
-      )}
-    </section>
+      </ViewBody>
+    </View>
   );
 }
 

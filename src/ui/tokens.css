@@ -1,0 +1,83 @@
+/* Design tokens. Components use these, never raw colors.
+
+   Three layers: the app background shows in the gaps between views, views
+   and the toolbar sit on it as surfaces, and muted surfaces mark what is
+   secondary inside a view (headers, footers, the canvas). */
+:root {
+  --app-bg: #DFE4EC;
+  --surface: #FFFFFF;
+  --surface-muted: #F6F8FB;
+  --surface-hover: #E9EDF3;
+  --border: #D3DAE4;
+  --divider: #94A3B8;
+  --text: #111827;
+  --text-muted: #526075;
+  --accent: #5146B8;
+  --accent-soft: rgba(81, 70, 184, 0.13);
+  --on-accent: #FFFFFF;
+  --shadow-view: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.18);
+
+  --gap: 12px;
+  --radius-view: 12px;
+  --radius-control: 8px;
+  --control-size: 32px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Diagram */
+  --erd-header: #5146B8;
+  --erd-header-text: #FFFFFF;
+  --erd-row: #FFFFFF;
+  --erd-row-alt: #F8FAFC;
+  --erd-row-text: #111827;
+  --erd-type: #64748B;
+  --erd-edge: #94A3B8;
+  --erd-pk: #B45309;
+  --erd-fk: #4338CA;
+
+  /* Schema diff */
+  --diff-add: #1a7f37;
+  --diff-add-bg: #dafbe1;
+  --diff-remove: #cf222e;
+  --diff-remove-bg: #ffebe9;
+  --diff-modify: #9a6700;
+  --diff-modify-bg: #fff8c5;
+  --diff-context: #6a737d;
+
+  color-scheme: light;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+[data-mode="dark"] {
+  --app-bg: #05080F;
+  --surface: #151D2E;
+  --surface-muted: #101726;
+  --surface-hover: #222D43;
+  --border: #2B3750;
+  --divider: #64748B;
+  --text: #F1F5F9;
+  --text-muted: #A9B6C9;
+  --accent: #A29AFF;
+  --accent-soft: rgba(162, 154, 255, 0.17);
+  --on-accent: #0F172A;
+  --shadow-view: none;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  --erd-header: #4F46B5;
+  --erd-row: #1E293B;
+  --erd-row-alt: #172033;
+  --erd-row-text: #F1F5F9;
+  --erd-type: #94A3B8;
+  --erd-edge: #64748B;
+  --erd-pk: #FBBF24;
+  --erd-fk: #A5B4FC;
+
+  --diff-add: #3fb950;
+  --diff-add-bg: rgba(63, 185, 80, 0.15);
+  --diff-remove: #f85149;
+  --diff-remove-bg: rgba(248, 81, 73, 0.15);
+  --diff-modify: #d29922;
+  --diff-modify-bg: rgba(210, 153, 34, 0.15);
+  --diff-context: #8b949e;
+
+  color-scheme: dark;
+}
