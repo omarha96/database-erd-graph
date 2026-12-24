@@ -12,12 +12,17 @@
  *   GET|POST /api/databases
  *     Lists the databases the Postgres user can connect to.
  *
+ *   POST /api/rows
+ *     One page of a table's records, optionally filtered by a search
+ *     term — see lib/rows.js.
+ *
  *   GET /api/connection
  *     The .env connection defaults (never the password) used to prefill
- *     the connection menu.
+ *     the Databases panel.
  *
- * POST bodies are { connection: { server, user, password, ssl },
- * database, schema }; blank fields fall back to .env (lib/connection.js).
+ * POST bodies are { connection: { server, user, password, ssl,
+ * database }, database, schema } (plus { table, search, page, pageSize } for
+ * /api/rows); blank fields fall back to .env (lib/connection.js).
  * GET requests use .env only, with ?database= / ?schema=.
  *
  * The desktop app (desktop/src-tauri) bundles this server as a standalone
@@ -37,7 +42,10 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { fetchSchema } = require('./lib/schema');
-const { publicDefaults, resolveConnection, poolFor } = require('./lib/connection');
+const { fetchRows } = require('./lib/rows');
+const crypto = require('crypto');
+const { publicDefaults, resolveConnection, poolFor, formatServer } = require('./lib/connection');
+const { generateMigrationHistory, compareMigrations } = require('./lib/migrations');
 
 const PORT = process.env.PORT || 4440;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -105,6 +113,7 @@ function readJsonBody(req) {
 async function requestParams(req, query) {
   const body = req.method === 'POST' ? await readJsonBody(req) : {};
   return {
+    body,
     conn: resolveConnection(body.connection || {}),
     database: body.database || query.get('database') || undefined,
     schema: body.schema || query.get('schema') || process.env.PGSCHEMA || 'public',
@@ -121,14 +130,84 @@ async function handleSchemaRequest(req, res, query) {
   }
 }
 
+async function handleRowsRequest(req, res, query) {
+  try {
+    const { body, conn, database, schema } = await requestParams(req, query);
+    const { table, search, page, pageSize } = body;
+    sendJson(res, 200, await fetchRows(poolFor(conn, database), { schema, table, search, page, pageSize }));
+  } catch (err) {
+    console.error('/api/rows failed:', err.message);
+    sendJson(res, 502, { error: 'Could not read records from Postgres.', detail: err.message });
+  }
+}
+
 async function handleDatabasesRequest(req, res, query) {
   try {
     const { conn } = await requestParams(req, query);
     const databases = await listDatabases(poolFor(conn));
-    sendJson(res, 200, { databases, server: `${conn.host}:${conn.port}`, user: conn.user });
+    sendJson(res, 200, { databases, server: formatServer(conn), user: conn.user });
   } catch (err) {
     console.error('/api/databases failed:', err.message);
-    sendJson(res, 502, { error: 'Could not list databases from Postgres.', detail: err.message });
+    sendJson(res, 502, { error: 'Could not list databases from Postgres.', detail: err.message, code: err.code });
+  }
+}
+
+/* POST { connection, database, schema, migrationDir, table? }: replays the
+   migrations into a temporary database and returns the history JSON. The
+   directory is read on this server, so it falls back to MIGRATIONS_DIR. */
+/* Generated histories are cached per (connection, database, schema, folder,
+   table) so comparisons don't replay every migration again. POST
+   /api/migrations always regenerates; /api/migrations/diff reuses. */
+const migrationCache = new Map();
+const MAX_CACHED_HISTORIES = 4;
+
+async function migrationHistoryFor(body, { fresh = false } = {}) {
+  const conn = resolveConnection(body.connection || {});
+  const opts = {
+    conn,
+    database: body.database || undefined,
+    schema: body.schema || process.env.PGSCHEMA || 'public',
+    migrationDir: body.migrationDir || process.env.MIGRATIONS_DIR,
+    table: body.table || undefined,
+    log: (msg) => console.log(`/api/migrations: ${msg}`),
+  };
+  const key = JSON.stringify([
+    conn.host, conn.port, conn.user, crypto.createHash('sha256').update(conn.password || '').digest('hex'),
+    opts.database || conn.database, opts.schema, opts.migrationDir, opts.table,
+  ]);
+  if (!fresh && migrationCache.has(key)) return migrationCache.get(key);
+  const history = await generateMigrationHistory(opts);
+  migrationCache.delete(key);
+  migrationCache.set(key, history);
+  if (migrationCache.size > MAX_CACHED_HISTORIES) migrationCache.delete(migrationCache.keys().next().value);
+  return history;
+}
+
+async function handleMigrationsRequest(req, res) {
+  try {
+    sendJson(res, 200, await migrationHistoryFor(await readJsonBody(req), { fresh: true }));
+  } catch (err) {
+    console.error('/api/migrations failed:', err.message);
+    sendJson(res, 502, { error: 'Could not generate migration history.', detail: err.message });
+  }
+}
+
+/* Same body plus optional { from, to } (migration id or name; default: the
+   latest migration against the one before it). ?format=text returns the
+   git-style diff as plain text, for scripts and CI logs. */
+async function handleMigrationDiffRequest(req, res, query) {
+  try {
+    const body = await readJsonBody(req);
+    const result = compareMigrations(await migrationHistoryFor(body), body);
+    if (query.get('format') === 'text') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(result.text);
+    } else {
+      sendJson(res, 200, result);
+    }
+  } catch (err) {
+    console.error('/api/migrations/diff failed:', err.message);
+    sendJson(res, 502, { error: 'Could not compare migrations.', detail: err.message });
   }
 }
 
@@ -166,6 +245,21 @@ const server = http.createServer((req, res) => {
 
   if (isRead && urlPath === '/api/databases') {
     handleDatabasesRequest(req, res, requestUrl.searchParams);
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/rows') {
+    handleRowsRequest(req, res, requestUrl.searchParams);
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/migrations/diff') {
+    handleMigrationDiffRequest(req, res, requestUrl.searchParams);
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/migrations') {
+    handleMigrationsRequest(req, res);
     return;
   }
 

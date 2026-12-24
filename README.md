@@ -13,6 +13,11 @@ can rearrange, explore and export.
   primary key to list everything that references it, hover a table to
   highlight its relationships, hold <kbd>Ctrl</kbd> for a names-only overview
   of the whole map.
+- **Browse records**: select a table to see its data in a scrollable, paginated
+  table, with a search across all columns.
+- **Migration history**: replay a database's migrations (TypeORM, or plain
+  `.sql` files) in a temporary database, browse the schema after each one and
+  compare any two. The user needs the right to create databases.
 - **Group tables** into clusters of tightly connected tables and hide the ones
   you don't need.
 - **Export** a PNG of the current view, a vector PDF of the whole diagram
@@ -29,7 +34,8 @@ with a small Node.js server for database access.
 
 - Node.js 18 or newer
 - Network access to a PostgreSQL server (any recent version) with a user that
-  can read `information_schema` for the schema you want to view
+  can read `information_schema` for the schema you want to view (and `SELECT`
+  on the tables whose records you want to browse)
 
 ## Getting started
 
@@ -44,13 +50,14 @@ npm start
 Open <http://localhost:4440>. A sample schema is shown until you connect to a
 database.
 
-To connect, click the **server icon** at the left of the toolbar, enter the
-server, username and password, and press **Connect**. The dropdown next to it
-then lists the server's databases; pick one to load its schema.
+To connect, click the **database button** at the left of the toolbar. The
+Databases panel lists your servers and the databases of the one in use; pick a
+database to load its schema. **+** adds a server.
 
-The server field accepts `host`, `host:port`, or a full connection URL such as
-`postgres://user@db.example.com:5432/mydb?sslmode=require`. Tick **Use SSL**
-for hosted databases (it encrypts the connection without verifying the
+You can paste a full connection URL such as
+`postgres://user@db.example.com:5432/mydb?sslmode=require` as the host to fill
+in the whole form. If you name a database, it opens right away. Tick **Use
+SSL** for hosted databases (it encrypts the connection without verifying the
 server's certificate, like `sslmode=require`).
 
 ## Configuration
@@ -68,8 +75,8 @@ edit it:
 | `PGSCHEMA` | `public` | Schema to introspect |
 | `CORS_ORIGINS` | – | Extra origins allowed to call the API cross-origin (comma-separated) |
 
-These values only **prefill** the connection menu; anything entered in the
-app takes precedence, and blank fields fall back to them.
+The connection they describe is listed as the **default** server in the
+Databases panel, next to any you add there.
 
 ## Security
 
@@ -81,11 +88,13 @@ app takes precedence, and blank fields fall back to them.
 - **The `.env` password never reaches the browser.** The app only learns
   whether one is set. It is used only when connecting to the `.env` server as
   the `.env` user, so it can't be redirected to another server.
-- **Passwords typed into the app are not stored.** The server, username and
-  SSL setting are remembered in the browser; the password has to be entered
-  again after a reload.
+- **Passwords typed into the app are not stored.** The server, username,
+  database and SSL setting are remembered in the browser; the password has to
+  be entered again after a reload.
 - **Only run the server where you trust the network.** It connects to whatever
-  database server the app asks for and returns schema information. It listens
+  database server the app asks for and returns schema information **and table
+  records**. Anyone who can reach the server can read what the `.env` user can
+  read, so use a user with limited rights. It listens
   on all interfaces by default; set `HOST=127.0.0.1` to keep it local.
   Cross-origin API calls are refused (unless listed in `CORS_ORIGINS`), so
   other websites you visit can't use it.
@@ -100,6 +109,11 @@ app takes precedence, and blank fields fall back to them.
 | Move a table | Drag it; positions are saved per database |
 | Re-arrange everything | **Auto layout** button (discards manual positions) |
 | Tighter / sparser layout | The two arrow buttons; re-arranges the tables |
+| See a table's records | Click the table (or focus it and press <kbd>Enter</kbd>); click the background or press <kbd>Esc</kbd> in the panel to close |
+| Hide or show the records | **Records** button next to the database list |
+| Search the records | The search button in the records panel |
+| Browse the migration history | **Migrations** button or <kbd>M</kbd> |
+| Resize a view | Drag the divider next to it (double-click to reset, drag it shut to close) |
 | Go to a referenced table | Click an underlined foreign-key column |
 | See what references a key | Click a dotted-underlined primary-key column |
 | Highlight a table's relationships | Hover or select the table |
@@ -159,10 +173,17 @@ reload on <http://localhost:5173>.
 ├── server.js            HTTP server: static files and the /api routes
 ├── lib/
 │   ├── schema.js        Postgres introspection → tables and relationships
+│   ├── migrations.js    Migration history (typeorm-runner.js runs TypeORM files)
+│   ├── rows.js          One page of a table's records, with search
 │   └── connection.js    Connection settings (.env defaults) and pool cache
 ├── src/
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
+│   ├── DataPanel.jsx    Records of the selected table (search, pagination)
+│   ├── theme.config.js  Colors, separator width, corner radius
+│   ├── ui/              Standard components: View, Toolbar, Button, Icon, SplitPane,
+│   │                    Workspace (the split layout); independent of this app
+│   ├── MigrationPanel.jsx, DiffView.jsx, diff.js  Migration history and schema diff
 │   ├── RelationEdge.jsx A foreign-key line, anchored to its column rows
 │   ├── layout.js        ELK layout and edge routing (in a Web Worker)
 │   ├── model.js         Table sizes, grouping, MySQL export, legacy import
@@ -180,9 +201,12 @@ reload on <http://localhost:5173>.
 | `GET /api/connection` | The default connection settings from `.env` (never the password) |
 | `POST /api/databases` | List the databases on a server |
 | `POST /api/schema` | Introspect one database |
+| `POST /api/rows` | One page of a table's records; also takes `table`, `search`, `page` (from 0) and `pageSize` (up to 200) |
+| `POST /api/migrations` | Generate the migration history of a database |
+| `POST /api/migrations/diff` | Compare two migrations; also takes `from` and `to` |
 
 `POST` bodies look like
-`{ "connection": { "server", "user", "password", "ssl" }, "database", "schema" }`;
+`{ "connection": { "server", "user", "password", "ssl", "database" }, "database", "schema" }`;
 blank fields fall back to `.env`. `GET /api/databases` and
 `GET /api/schema?database=<name>` use `.env` only.
 

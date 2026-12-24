@@ -10,14 +10,23 @@ import HoverLabel from './HoverLabel.jsx';
 import { exportViewPng } from './capture.js';
 import { exportDiagramVectorPdf } from './pdfExport.js';
 import { maxFittingFontSize, previewFontReady, previewFontSize } from './previewFont.js';
+import DataPanel from './DataPanel.jsx';
+import { PANE_ANIMATION_MS, useColorMode, useCompact, View, Workspace } from './ui/index.js';
+import theme from './theme.config.js';
 import Toolbar from './Toolbar.jsx';
-import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
+import ConnectionPanel from './ConnectionPanel.jsx';
+import { GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
 import { flashTable, setHoveredTable } from './highlightStore.js';
 import { layoutTables } from './layout.js';
 import { computeGroups, edgeId, normalizeSchema, parseMermaidSchema, tableSize, toMysqlDDL } from './model.js';
 import { sampleSchema } from './sampleSchema.js';
-import { api, clearSavedConnection, readSavedConnection, saveConnection } from './connection.js';
+import {
+  api, cleanSavedConnections, explainFailure, readSavedConnection, recallPassword, rememberPassword, saveConnection, serverKey,
+} from './connection.js';
+import MigrationPanel from './MigrationPanel.jsx';
+import DiffView from './DiffView.jsx';
+import { buildDiffLookups, applyDiffClasses, mergeForDiff } from './diff.js';
 
 const nodeTypes = { table: TableNode };
 const edgeTypes = { relation: RelationEdge };
@@ -67,6 +76,9 @@ function download(filename, content, type) {
   URL.revokeObjectURL(url);
 }
 
+// The last database opened (kept in ?db=), still valid while a migration snapshot is shown.
+const openDatabaseName = () => new URLSearchParams(window.location.search).get('db') || '';
+
 function setDbQueryParam(name) {
   const url = new URL(window.location.href);
   if (name) url.searchParams.set('db', name); else url.searchParams.delete('db');
@@ -92,7 +104,7 @@ function buildEdges(schema, routes) {
 
 export default function App() {
   const { fitView, setCenter, getInternalNode, getNodes, getViewport, setViewport } = useReactFlow();
-  const [mode, setMode] = useState(() => document.documentElement.dataset.mode || 'light');
+  const [mode, toggleTheme] = useColorMode('erd-theme');
   const [source, setSource] = useState(SAMPLE_SOURCE);
   const [schema, setSchema] = useState(() => normalizeSchema(sampleSchema));
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -101,8 +113,24 @@ export default function App() {
   const [hiddenGroups, setHiddenGroups] = useState(() => new Set());
   const [groupMenuAnchor, setGroupMenuAnchor] = useState(null);
   const [refsMenu, setRefsMenu] = useState(null); // { anchor, table, column }
+  const [dataTable, setDataTable] = useState(null); // table whose records are shown
+  const [dataOpen, setDataOpen] = useState(false);
+  const small = useCompact(theme.compactBelow);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+
+  // Migration history (generated and compared by the backend)
+  const [migrationHistory, setMigrationHistory] = useState([]);
+  const [currentMigrationIndex, setCurrentMigrationIndex] = useState(-1);
+  const [showMigrationPanel, setShowMigrationPanel] = useState(false);
+  const [diffResult, setDiffResult] = useState(null); // includes { from, to } indices
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationError, setMigrationError] = useState(null);
+  const [migrationDir, setMigrationDir] = useState(null); // where the server found the files
+  const lastDiffRef = useRef(null); // still drawn while its pane slides shut
+  if (diffResult) lastDiffRef.current = diffResult;
+  const isSnapshot = source.kind === 'migration' || source.kind === 'diff';
+  const migrationRequestRef = useRef(null); // { connection, database, migrationDir } of the history shown
 
   const [routes, setRoutes] = useState({});
   const [spacing, setSpacing] = useState(readSpacing);
@@ -110,6 +138,10 @@ export default function App() {
   spacingRef.current = spacing;
   const edges = useMemo(() => buildEdges(schema, routes), [schema, routes]);
   const groups = useMemo(() => computeGroups(schema), [schema]);
+  const diffView = useMemo(
+    () => (diffResult ? applyDiffClasses(nodes, edges, buildDiffLookups(diffResult)) : { nodes, edges }),
+    [diffResult, nodes, edges],
+  );
   const tableStats = useMemo(() => {
     const stats = new Map(schema.tables.map((t) => [t.name, { columns: t.columns.length, relations: 0 }]));
     for (const r of schema.relationships) {
@@ -146,6 +178,18 @@ export default function App() {
     setSource(nextSource);
     setHiddenGroups(new Set());
     setRefsMenu(null);
+    setDataTable(null);
+    setDataOpen(false);
+    if (nextSource.kind !== 'diff') setDiffResult(null);
+    if (nextSource.kind !== 'diff' && nextSource.kind !== 'migration') {
+      setCurrentMigrationIndex(-1);
+      setMigrationError(null);
+      // Another database: its history has to be generated again.
+      if (nextSource.kind !== 'db' || nextSource.name !== migrationRequestRef.current?.database) {
+        migrationRequestRef.current = null;
+        setMigrationHistory([]);
+      }
+    }
     setHoveredTable(null);
     setNodes(normalized.tables.map((t) => {
       const { width, height } = tableSize(t);
@@ -159,8 +203,54 @@ export default function App() {
       };
     }));
     if (presetPositions) writePositions(nextSource, Object.entries(presetPositions).map(([id, position]) => ({ id, position })));
-    requestAnimationFrame(() => fitView({ padding: 0.12, maxZoom: 1.5 }));
-  }, [fitView, setNodes]);
+  }, [setNodes]);
+
+  // Fit a newly shown schema only once its tables are on the canvas.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => fitView({ padding: 0.12, maxZoom: 1.5 }));
+    return () => cancelAnimationFrame(id);
+  }, [schema, fitView]);
+
+  /* ---------- Migration history ---------- */
+  const toggleMigrationPanel = useCallback(() => setShowMigrationPanel((open) => !open), []);
+  const closeMigrationPanel = useCallback(() => setShowMigrationPanel(false), []);
+  const exitDiffMode = useCallback(() => setDiffResult(null), []);
+
+  // Runs a backend call with the panel's busy/error state.
+  const migrationTask = useCallback(async (task) => {
+    setMigrationBusy(true);
+    setMigrationError(null);
+    try { await task(); } catch (err) { setMigrationError(err.message); } finally { setMigrationBusy(false); }
+  }, []);
+
+  // `history` is passed explicitly right after generating, before state has updated.
+  const loadMigration = useCallback(async (index, history = migrationHistory) => {
+    const migration = history[index];
+    if (!migration) return;
+    await showSchema(migration.schema, { kind: 'migration', name: migration.id }, migration.positions);
+    setCurrentMigrationIndex(index);
+  }, [migrationHistory, showSchema]);
+
+  const generateMigrations = useCallback(() => migrationTask(async () => {
+    const request = { connection: connectionRef.current, database: openDatabaseName() };
+    const history = await api('/api/migrations', request);
+    if (!history.migrations.length) throw new Error('No migrations found in the migration table.');
+    migrationRequestRef.current = request;
+    setMigrationHistory(history.migrations);
+    setMigrationDir(history.migrationDir);
+    await loadMigration(history.migrations.length - 1, history.migrations); // start at the latest
+  }), [migrationTask, loadMigration]);
+
+  // fromIdx -1 means "an empty database", i.e. everything the first migration created.
+  const compareMigrations = useCallback((fromIdx, toIdx) => migrationTask(async () => {
+    const from = migrationHistory[fromIdx];
+    const to = migrationHistory[toIdx];
+    const result = await api('/api/migrations/diff', { ...migrationRequestRef.current, from: from?.id, to: to.id });
+    const diff = { ...result, toSchema: to.schema, from: fromIdx, to: toIdx, fromLabel: result.from, toLabel: result.to };
+    await showSchema(mergeForDiff(diff), { kind: 'diff', name: `${result.from.id}..${result.to.id}` }, to.positions);
+    setCurrentMigrationIndex(toIdx);
+    setDiffResult(diff);
+  }), [migrationTask, migrationHistory, showSchema]);
 
   const relayout = useCallback(async (nextSpacing = spacingRef.current, randomSeed) => {
     const visible = schema.tables.filter((t) => !hiddenTables.has(t.name));
@@ -187,84 +277,104 @@ export default function App() {
   };
 
   /* ---------- Postgres connection ----------
-     Settings come from the connection menu; blank fields fall back to the
-     server's .env (whose password never reaches the browser). */
+     The server's .env provides the default; its password never reaches the
+     browser. */
   const [connDefaults, setConnDefaults] = useState(null);
-  const [connection, setConnection] = useState(null); // { server, user, password, ssl }
-  const [connInfo, setConnInfo] = useState(null); // { server, user } of the last successful connect
-  const [connMenuAnchor, setConnMenuAnchor] = useState(null);
-  // Refs are updated synchronously by connect(), so a load that follows
-  // it in the same tick already sees the new server.
-  const connectionRef = useRef(connection);
-  const connInfoRef = useRef(connInfo);
+  const [connection, setConnection] = useState(null); // the one in use: { server, user, ssl, database }
+  const [connecting, setConnecting] = useState(null); // the one being tried
+  const [connFailure, setConnFailure] = useState(null); // { entry, text, ... }, see explainFailure
+  const [connOpen, setConnOpen] = useState(false);
+  const [dbError, setDbError] = useState(null); // { name, text } of a database that wouldn't open
+  const connectionRef = useRef(null); // the same as `connection`, with its password
+  const connectAttempt = useRef(null);
 
   const loadDatabase = useCallback(async (name) => {
     setLoading(`Loading schema for "${name}"…`);
+    setDbError(null);
     try {
       const body = await api('/api/schema', { connection: connectionRef.current, database: name });
-      await showSchema(body, { kind: 'db', name, server: connInfoRef.current?.server });
+      await showSchema(body, { kind: 'db', name, server: connectionRef.current.server });
       setDbQueryParam(name);
+      return true;
     } catch (err) {
-      alert(`Could not load schema from "${name}":\n${err.message}\n\nCheck the connection settings and that Postgres is reachable.`);
-      setDbQueryParam('');
+      setDbError({ name, text: err.message });
+      setConnOpen(true);
+      return false;
     } finally {
       setLoading(null);
     }
   }, [showSchema]);
 
-  // Lists the server's databases; on success these settings become current.
-  const connect = useCallback(async (conn) => {
-    const body = await api('/api/databases', { connection: conn });
-    setConnection(conn);
-    connectionRef.current = conn;
-    connInfoRef.current = { server: body.server, user: body.user };
-    setConnInfo(connInfoRef.current);
-    setDatabases(body.databases);
-    return body;
+  const showSample = useCallback(() => {
+    setDbQueryParam('');
+    return showSchema(sampleSchema, SAMPLE_SOURCE);
+  }, [showSchema]);
+
+  // Lists the server's databases; on success it becomes the one in use.
+  // Resolves to the list, or null if it failed or another attempt replaced it.
+  const connect = useCallback(async (entry) => {
+    connectAttempt.current?.abort();
+    const attempt = new AbortController();
+    connectAttempt.current = attempt;
+    const conn = { ...entry, password: entry.password || recallPassword(entry) };
+    setConnecting(entry);
+    setConnFailure(null);
+    try {
+      const body = await api('/api/databases', { connection: conn }, attempt.signal);
+      if (attempt.signal.aborted) return null;
+      const next = { server: body.server, user: body.user, ssl: !!conn.ssl, database: conn.database };
+      // The open diagram belongs to the previous server.
+      const previous = connectionRef.current;
+      if (previous && serverKey(previous) !== serverKey(next) && !['sample', 'import'].includes(sourceRef.current.kind)) await showSample();
+      connectionRef.current = { ...next, password: conn.password };
+      rememberPassword(next, conn.password);
+      saveConnection(next);
+      setConnection(next);
+      setDatabases(body.databases);
+      setDbError(null);
+      return body.databases;
+    } catch (err) {
+      if (!attempt.signal.aborted) setConnFailure({ entry, ...explainFailure(err, conn) });
+      return null;
+    } finally {
+      if (connectAttempt.current === attempt) setConnecting(null);
+    }
+  }, [showSample]);
+  const cancelConnect = useCallback(() => {
+    connectAttempt.current?.abort();
+    connectAttempt.current = null;
+    setConnecting(null);
   }, []);
 
-  // Boot: sample schema, then .env defaults + saved settings, then the
-  // database list (and ?db= if present).
+  // Boot: sample schema, then the last used (or default) server, and the
+  // database in ?db= if there is one.
   useEffect(() => {
+    cleanSavedConnections();
     showSchema(sampleSchema, SAMPLE_SOURCE);
     (async () => {
       const defaults = await api('/api/connection').catch(() => null);
       setConnDefaults(defaults);
-      const saved = readSavedConnection();
-      const conn = {
-        server: saved?.server ?? defaults?.server ?? '',
-        user: saved?.user ?? defaults?.user ?? '',
-        password: '',
-        ssl: saved?.ssl ?? defaults?.ssl ?? false,
-      };
-      setConnection(conn);
-      connectionRef.current = conn;
-      try {
-        const body = await connect(conn);
-        saveConnection(conn);
-        const wanted = new URL(window.location.href).searchParams.get('db');
-        if (wanted && body.databases.includes(wanted)) loadDatabase(wanted);
-      } catch (err) {
-        console.warn('Could not list databases:', err.message);
-      }
+      if (connectAttempt.current) return; // the user was faster
+      const entry = readSavedConnection() || (defaults && { server: defaults.server, user: defaults.user, ssl: defaults.ssl });
+      const names = entry && await connect(entry);
+      if (names?.includes(openDatabaseName())) loadDatabase(openDatabaseName());
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onConnect = async (conn) => {
-    const body = await connect(conn);
-    saveConnection(conn);
-    // The open diagram belongs to the previous server; go back to the sample.
-    if (source.kind === 'db') { setDbQueryParam(''); showSchema(sampleSchema, SAMPLE_SOURCE); }
-    return body;
+  // On a small screen the panel covers much of the canvas: close it to show the result.
+  const openDatabase = async (name) => {
+    if (small) setConnOpen(false);
+    if (await loadDatabase(name) && small) setTimeout(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }), PANE_ANIMATION_MS);
   };
-  const onResetConnection = () => {
-    clearSavedConnection();
-    return { server: connDefaults?.server ?? '', user: connDefaults?.user ?? '', password: '', ssl: connDefaults?.ssl ?? false };
-  };
-
-  const onSelectDatabase = (name) => {
-    if (name) loadDatabase(name);
-    else { setDbQueryParam(''); showSchema(sampleSchema, SAMPLE_SOURCE); }
+  // Connects from the panel, and opens the database if it's clear which one.
+  const onConnect = async (entry) => {
+    // Set when the page was reloaded and only the password was missing.
+    const interrupted = !connectionRef.current && serverKey(readSavedConnection()) === serverKey(entry) && openDatabaseName();
+    const names = await connect(entry);
+    if (!names) return false;
+    const wanted = [interrupted, entry.database, names.length === 1 && names[0]].find((name) => names.includes(name));
+    if (wanted) openDatabase(wanted);
+    return true;
   };
 
   /* ---------- Group filter: hide tables instead of re-rendering ---------- */
@@ -298,13 +408,37 @@ export default function App() {
     return schema.relationships.filter((r) => r.target === refsMenu.table && r.targetColumn === refsMenu.column);
   }, [refsMenu, schema]);
 
-  /* ---------- Theme ---------- */
-  const toggleTheme = () => {
-    const next = mode === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.mode = next;
-    try { localStorage.setItem('erd-theme', next); } catch { /* ignore */ }
-    setMode(next);
-  };
+  /* ---------- Records of the selected table ---------- */
+  const fetchRows = useMemo(() => (source.kind === 'db'
+    ? (params, signal) => api('/api/rows', { connection: connectionRef.current, database: source.name, ...params }, signal)
+    : null), [source]);
+  // Closing keeps the table (and its page and search) for when it reopens.
+  const closeData = useCallback(() => setDataOpen(false), []);
+  // Migration snapshots have no records, so clicking a table there opens nothing.
+  const showData = (table) => { if (isSnapshot) return; setDataTable(table); setDataOpen(true); };
+  const shownDataTable = dataTable && !hiddenTables.has(dataTable) ? dataTable : null;
+  // Opening the panel shrinks the canvas: pan up if it would cover the table.
+  useEffect(() => {
+    if (!dataOpen || !shownDataTable) return undefined;
+    const id = setTimeout(() => { // once the pane has finished opening
+      const node = getInternalNode(shownDataTable);
+      if (!node) return;
+      const { x, y, zoom: z } = getViewport();
+      const margin = 16;
+      const top = node.internals.positionAbsolute.y * z + y;
+      const bottom = top + (node.measured?.height ?? 0) * z;
+      const shift = Math.min(bottom + margin - viewportRef.current.clientHeight, top - margin);
+      if (shift > 0) setViewport({ x, y: y - shift, zoom: z }, { duration: 250 });
+    }, PANE_ANIMATION_MS);
+    return () => clearTimeout(id);
+  }, [dataOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The diff opens right after its diagram was fitted to the taller canvas.
+  const diffOpen = !!diffResult;
+  useEffect(() => {
+    if (!diffOpen) return undefined;
+    const id = setTimeout(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }), PANE_ANIMATION_MS);
+    return () => clearTimeout(id);
+  }, [diffOpen, fitView]);
 
   /* ---------- Export / import ---------- */
   const exportJson = () => {
@@ -340,12 +474,16 @@ export default function App() {
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t.closest?.('.ui-split-pane')) return; // arrows scroll the pane there
+      // React Flow selects the focused table on Enter/Space; show its records too.
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('.react-flow__node')) { showData(t.dataset.id); return; }
       const vp = getViewport();
       const step = 60;
       const pan = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] }[e.key];
       if (e.key === '0') fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 });
       else if (e.key === '+' || e.key === '=') zoomBy(0.15);
       else if (e.key === '-' || e.key === '_') zoomBy(-0.15);
+      else if (e.key === 'm' || e.key === 'M') toggleMigrationPanel();
       else if (pan) setViewport({ x: vp.x + pan[0], y: vp.y + pan[1], zoom: vp.zoom }, { duration: 120 });
       else return;
       e.preventDefault();
@@ -409,92 +547,182 @@ export default function App() {
     };
   }, []);
 
-  return (
-    <div id="erd-wrap" data-view-mode={source.kind === 'sample' ? 'placeholder' : 'live'}>
-      <h1 className="sr-only">Database ERD viewer</h1>
-      <div
-        id="erd-viewport"
-        ref={viewportRef}
-        className={namesPreview ? 'names-preview' : undefined}
-        style={previewFont ? { '--preview-font': `${previewFont}px` } : undefined}
-      >
-        <ErdActions.Provider value={actions}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            colorMode={mode}
-            minZoom={0.05}
-            maxZoom={3}
-            nodesConnectable={false}
-            edgesFocusable={false}
-            onlyRenderVisibleElements={schema.tables.length > VIRTUALIZE_THRESHOLD}
-            onNodeDragStop={() => writePositions(sourceRef.current, getNodes())}
-            onNodeMouseEnter={(_, n) => setHoveredTable(n.id)}
-            onNodeMouseLeave={() => setHoveredTable(null)}
-            onPaneClick={() => setRefsMenu(null)}
-            onMoveStart={() => setRefsMenu(null)}
-            deleteKeyCode={null}
-            proOptions={{ hideAttribution: true }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
-            {/* Inside the viewport so image/PDF exports include the markers. */}
-            <ViewportPortal><EdgeMarkers /></ViewportPortal>
-            <MiniMap pannable zoomable nodeColor="var(--erd-header)" nodeBorderRadius={4} className="erd-minimap" />
-          </ReactFlow>
-        </ErdActions.Provider>
-        <HoverLabel stats={tableStats} />
-        {source.kind === 'sample' && (
-          <div id="placeholder-banner">Sample data — not a real schema. Pick a database below to load your actual tables.</div>
-        )}
-      </div>
-
-      <Toolbar
-        databases={databases}
-        connectionLabel={connInfo ? `${connInfo.user}@${connInfo.server}` : 'not connected, click to set up'}
-        connected={!!connInfo}
-        onToggleConnectionMenu={(rect) => setConnMenuAnchor((a) => (a ? null : rect))}
-        selectedDatabase={source.kind === 'db' ? source.name : ''}
-        onSelectDatabase={onSelectDatabase}
-        groupsActive={hiddenGroups.size > 0}
-        onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
-        onRelayout={() => relayout()}
-        onRandomizeLayout={randomizeLayout}
-        spacing={spacing}
-        spacingSteps={SPACING_STEPS}
-        onSpacing={changeSpacing}
-        zoom={zoom}
-        onZoomIn={() => zoomBy(0.15)}
-        onZoomOut={() => zoomBy(-0.15)}
-        onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
-        mode={mode}
-        onToggleTheme={toggleTheme}
-        onExportJson={exportJson}
-        onExportSql={exportSql}
-        onExportPng={exportPng}
-        onExportPdf={exportPdf}
-        exporting={exporting}
-        onImport={importFile}
-        disabled={!!loading}
-      />
-      <div id="hint">
-        drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
-      </div>
-
-      {connMenuAnchor && connection && (
-        <ConnectionMenu
-          anchor={connMenuAnchor}
-          initial={connection}
+  const databaseName = ['db', 'migration', 'diff'].includes(source.kind) ? openDatabaseName() : '';
+  const panes = [
+    {
+      id: 'connection-pane',
+      label: 'databases',
+      side: 'left',
+      open: connOpen,
+      onOpenChange: setConnOpen,
+      defaultSize: 0.25,
+      compactSize: 0.65,
+      minSize: small ? 200 : 260,
+      content: (
+        <ConnectionPanel
+          open={connOpen}
           defaults={connDefaults}
-          connected={connInfo}
-          databaseCount={databases.length}
+          connected={connection}
+          connecting={connecting}
+          failure={connFailure}
+          databases={databases}
+          database={databaseName}
+          databaseError={dbError}
+          showsSample={source.kind === 'sample'}
           onConnect={onConnect}
-          onReset={onResetConnection}
-          onClose={() => setConnMenuAnchor(null)}
+          onCancelConnect={cancelConnect}
+          onRefresh={() => connect(connection)}
+          onOpenDatabase={openDatabase}
+          onShowSample={showSample}
+          onClose={() => setConnOpen(false)}
         />
+      ),
+    },
+    {
+      id: 'migration-pane',
+      label: 'migrations',
+      side: 'right',
+      open: showMigrationPanel,
+      onOpenChange: setShowMigrationPanel,
+      defaultSize: 0.27,
+      minSize: small ? 150 : 240,
+      content: (
+        <MigrationPanel
+          database={databaseName}
+          migrations={migrationHistory}
+          migrationDir={migrationDir}
+          currentIndex={currentMigrationIndex}
+          diffPair={diffResult}
+          busy={migrationBusy}
+          error={migrationError}
+          onGenerate={generateMigrations}
+          onLoad={loadMigration}
+          onCompare={compareMigrations}
+          onShowLive={isSnapshot ? () => loadDatabase(openDatabaseName()) : null}
+          onClose={closeMigrationPanel}
+        />
+      ),
+    },
+    {
+      id: 'diff-pane',
+      label: 'schema diff',
+      side: 'bottom',
+      open: diffOpen,
+      onOpenChange: exitDiffMode,
+      defaultSize: 0.35,
+      minSize: 120,
+      content: (
+        <DiffView
+          diffResult={lastDiffRef.current}
+          fromMigration={lastDiffRef.current?.fromLabel}
+          toMigration={lastDiffRef.current?.toLabel}
+          onNavigateToTable={actions.goToTable}
+          onClose={exitDiffMode}
+        />
+      ),
+    },
+    {
+      id: 'data-pane',
+      label: 'records',
+      side: 'bottom',
+      open: dataOpen,
+      onOpenChange: setDataOpen,
+      defaultSize: 0.42,
+      content: <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} snapshot={isSnapshot} onClose={closeData} />,
+    },
+  ];
+
+  const canvas = (
+    <View
+      id="canvas"
+      ref={viewportRef}
+      aria-label="Diagram"
+      className={[source.kind === 'sample' && 'placeholder', namesPreview && 'names-preview'].filter(Boolean).join(' ')}
+      style={previewFont ? { '--preview-font': `${previewFont}px` } : undefined}
+    >
+      <ErdActions.Provider value={actions}>
+        <ReactFlow
+          nodes={diffView.nodes}
+          edges={diffView.edges}
+          onNodesChange={onNodesChange}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          colorMode={mode}
+          minZoom={0.05}
+          maxZoom={3}
+          nodesConnectable={false}
+          edgesFocusable={false}
+          onlyRenderVisibleElements={schema.tables.length > VIRTUALIZE_THRESHOLD}
+          onNodeDragStop={() => writePositions(sourceRef.current, getNodes())}
+          onNodeMouseEnter={(_, n) => setHoveredTable(n.id)}
+          onNodeMouseLeave={() => setHoveredTable(null)}
+          onNodeClick={(_, n) => showData(n.id)}
+          // Dragging selects a table: an open panel follows, a closed one stays closed.
+          onNodeDragStart={(_, n) => { if (dataOpen) setDataTable(n.id); }}
+          onPaneClick={() => { setRefsMenu(null); closeData(); }}
+          onMoveStart={() => setRefsMenu(null)}
+          deleteKeyCode={null}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+          {/* Inside the viewport so image/PDF exports include the markers. */}
+          <ViewportPortal><EdgeMarkers /></ViewportPortal>
+          <MiniMap pannable zoomable nodeColor="var(--erd-header)" nodeBorderRadius={4} className="erd-minimap" style={small ? { width: 72, height: 54, margin: 8 } : undefined} />
+        </ReactFlow>
+      </ErdActions.Provider>
+      <HoverLabel stats={tableStats} />
+      {source.kind === 'sample' && (
+        <button type="button" id="placeholder-banner" onClick={() => setConnOpen(true)}>
+          Sample data. <span>{connection ? 'Choose a database' : 'Connect to a database'}</span>
+        </button>
       )}
+    </View>
+  );
+
+  const toolbar = (
+    <Toolbar
+      dataOpen={dataOpen}
+      onToggleData={() => setDataOpen((open) => !open)}
+      sourceName={databaseName || (source.kind === 'import' ? source.name : 'Sample data')}
+      connectionLabel={connection ? `${connection.user}@${connection.server}` : connecting ? 'connecting…' : 'not connected'}
+      connected={!!connection || !!connecting}
+      connectionOpen={connOpen}
+      onToggleConnection={() => setConnOpen((open) => !open)}
+      groupsActive={hiddenGroups.size > 0}
+      onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
+      onRelayout={() => relayout()}
+      onRandomizeLayout={randomizeLayout}
+      spacing={spacing}
+      spacingSteps={SPACING_STEPS}
+      onSpacing={changeSpacing}
+      zoom={zoom}
+      onZoomIn={() => zoomBy(0.15)}
+      onZoomOut={() => zoomBy(-0.15)}
+      onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
+      mode={mode}
+      onToggleTheme={toggleTheme}
+      onExportJson={exportJson}
+      onExportSql={exportSql}
+      onExportPng={exportPng}
+      onExportPdf={exportPdf}
+      exporting={exporting}
+      onImport={importFile}
+      disabled={!!loading}
+      showMigrationPanel={showMigrationPanel}
+      onToggleMigrationPanel={toggleMigrationPanel}
+    />
+  );
+
+  return (
+    <Workspace
+      storageKey="erd-panes"
+      compactBelow={theme.compactBelow}
+      main={canvas}
+      panes={panes}
+      toolbar={toolbar}
+      footer="click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit"
+    >
+      <h1 className="sr-only">Database ERD viewer</h1>
       {groupMenuAnchor && (
         <GroupMenu
           anchor={groupMenuAnchor}
@@ -523,6 +751,6 @@ export default function App() {
           </div>
         </div>
       )}
-    </div>
+    </Workspace>
   );
 }

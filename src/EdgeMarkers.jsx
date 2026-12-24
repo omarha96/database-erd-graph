@@ -3,7 +3,11 @@
    the many side, which sits at the start of the path. */
 const VARIANTS = [
   { suffix: '', color: 'var(--erd-edge)' },
-  { suffix: '-active', color: 'var(--erd-accent)' },
+  { suffix: '-active', color: 'var(--accent)' },
+  // Diff variants
+  { suffix: '-diff-added', color: 'var(--diff-add)' },
+  { suffix: '-diff-removed', color: 'var(--diff-remove)' },
+  { suffix: '-diff-modified', color: 'var(--diff-modify)' },
 ];
 
 export default function EdgeMarkers() {
