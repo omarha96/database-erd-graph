@@ -1,119 +1,92 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 
 const KEY_STEP = 32;
-// Pointer travel below this is a click, not a drag.
-const CLICK_SLOP = 4;
 
-/* A pane below the canvas with a draggable divider on its top edge; the
-   canvas takes whatever space is left. Dragging the pane nearly shut
-   closes it. While dragging, the height is written straight to the DOM so
-   nothing re-renders; the result is reported once, on release.
+/* A resizable pane after the main view, with a draggable divider on the
+   edge between them; the main view takes whatever space is left. Dragging
+   the pane nearly shut closes it. While dragging, the size is written
+   straight to the DOM so nothing re-renders; the result is reported once,
+   on release.
 
-   With `size` (a fraction of the parent's height) the pane is resizable.
-   Without it the pane is as tall as its content, and only opens or closes. */
+   `direction` is the axis the panes are stacked along: "column" (pane
+   below) or "row" (pane to the right). `size` is a fraction of the
+   parent's size on that axis. `mainRef` is the view that gives up the
+   space and `mainMin` the pixels it keeps. */
 export default function SplitPane({
-  id, label, open, onOpenChange, size, defaultSize, onSizeChange, minSize = 0, canvasRef, canvasMin = 120,
-  hideDividerWhenClosed = false, children,
+  id, label, direction = 'column', open, onOpenChange, size, defaultSize, onSizeChange, minSize, mainRef, mainMin, children,
 }) {
   const paneRef = useRef(null);
-  const contentRef = useRef(null);
   const drag = useRef(null);
-  const [contentHeight, setContentHeight] = useState(null);
-  const resizable = size !== undefined;
-
-  useLayoutEffect(() => {
-    if (resizable) return undefined;
-    const measure = () => setContentHeight(contentRef.current.offsetHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [resizable]);
-
-  const heightFor = (isOpen, fraction) => {
-    if (!isOpen) return '0px';
-    if (resizable) return `${fraction * 100}%`;
-    return contentHeight === null ? 'auto' : `${contentHeight}px`;
-  };
-
-  const parentHeight = () => {
-    const parent = paneRef.current.parentElement;
-    const style = getComputedStyle(parent);
-    return parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-  };
-  const maxHeight = () => {
-    const room = paneRef.current.offsetHeight + canvasRef.current.offsetHeight - canvasMin;
-    return resizable ? Math.max(minSize, room) : contentHeight;
-  };
+  const row = direction === 'row';
+  const dimension = row ? 'width' : 'height';
+  const pointer = (e) => (row ? e.clientX : e.clientY);
+  const sizeOf = (el) => (row ? el.offsetWidth : el.offsetHeight);
+  const cssSize = (isOpen, fraction) => (isOpen ? `max(${fraction * 100}%, ${minSize}px)` : '0px');
+  const clamp = (px) => Math.max(minSize, Math.min(px, sizeOf(paneRef.current) + sizeOf(mainRef.current) - mainMin));
 
   // The DOM is set as well as the state: if the state doesn't change (the
-  // pane snaps back), React won't overwrite the height left by the drag.
-  const settle = (nextOpen, px) => {
-    const fraction = resizable && nextOpen && px !== undefined ? px / parentHeight() : size;
-    paneRef.current.style.height = heightFor(nextOpen, fraction);
-    if (resizable && fraction !== size) onSizeChange(fraction);
+  // pane snaps back), React won't overwrite the size left by the drag.
+  const settle = (nextOpen, fraction = size) => {
+    paneRef.current.style[dimension] = cssSize(nextOpen, fraction);
+    if (fraction !== size) onSizeChange(fraction);
     if (nextOpen !== open) onOpenChange(nextOpen);
   };
+  const settleAt = (px) => settle(true, clamp(px) / sizeOf(paneRef.current.parentElement));
 
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { y: e.clientY, start: paneRef.current.offsetHeight, max: maxHeight(), height: null };
+    const start = sizeOf(paneRef.current);
+    drag.current = { from: pointer(e), start, max: clamp(Infinity), px: null };
   };
   const onPointerMove = (e) => {
     const d = drag.current;
-    if (!d) return;
-    const moved = d.y - e.clientY;
-    if (d.height === null && Math.abs(moved) < CLICK_SLOP) return;
-    d.height = Math.min(d.max, Math.max(0, d.start + moved));
+    if (!d || (d.px === null && pointer(e) === d.from)) return;
+    d.px = Math.min(d.max, Math.max(0, d.start + d.from - pointer(e)));
     paneRef.current.classList.add('dragging');
-    paneRef.current.style.height = `${d.height}px`;
+    paneRef.current.style[dimension] = `${d.px}px`;
   };
-  const endDrag = (e) => {
+  const endDrag = () => {
     const d = drag.current;
     drag.current = null;
-    if (!d) return;
+    if (!d || d.px === null) return;
     paneRef.current.classList.remove('dragging');
-    if (d.height === null) { if (!open && e.type === 'pointerup') settle(true); return; }
-    void paneRef.current.offsetHeight; // apply the drag height first, so the snap animates from it
-    const full = resizable ? minSize : contentHeight;
-    if (d.height < full / 2) settle(false);
-    else settle(true, Math.max(minSize, d.height));
+    void paneRef.current.offsetHeight; // apply the dragged size first, so the snap animates from it
+    if (d.px < minSize / 2) settle(false);
+    else settleAt(d.px);
   };
 
   const onKeyDown = (e) => {
-    const step = { ArrowUp: KEY_STEP, ArrowDown: -KEY_STEP }[e.key];
-    if (e.key === 'Enter' || e.key === ' ') settle(!open);
-    else if (step && !resizable) settle(step > 0);
-    else if (step) settle(true, Math.min(maxHeight(), Math.max(minSize, paneRef.current.offsetHeight + step)));
+    const step = (row ? { ArrowLeft: KEY_STEP, ArrowRight: -KEY_STEP } : { ArrowUp: KEY_STEP, ArrowDown: -KEY_STEP })[e.key];
+    if (e.key === 'Enter') settle(false);
+    else if (step) settleAt(sizeOf(paneRef.current) + step);
     else return;
     e.preventDefault();
     e.stopPropagation(); // the arrow keys also pan the canvas
   };
 
-  const noDivider = hideDividerWhenClosed && !open;
   return (
     <>
       <div
-        className={`split-divider${open ? '' : ' closed'}${noDivider ? ' hidden' : ''}`}
+        className={`split-divider ${direction}${open ? '' : ' hidden'}`}
         role="separator"
-        aria-orientation="horizontal"
+        aria-orientation={row ? 'vertical' : 'horizontal'}
         aria-label={`Resize ${label}`}
         aria-controls={id}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={open ? Math.round((resizable ? size : 1) * 100) : 0}
-        tabIndex={noDivider ? -1 : 0}
-        title={open ? `Drag to ${resizable ? 'resize' : 'hide'} the ${label}` : `Click or drag up to show the ${label}`}
+        aria-valuenow={open ? Math.round(size * 100) : 0}
+        tabIndex={open ? 0 : -1}
+        title={`Drag to resize the ${label}, double-click to reset`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        onDoubleClick={resizable ? () => { paneRef.current.style.height = heightFor(true, defaultSize); onSizeChange(defaultSize); } : undefined}
+        onDoubleClick={() => settle(true, defaultSize)}
         onKeyDown={onKeyDown}
       />
-      <div id={id} ref={paneRef} className={`split-pane${open ? '' : ' closed'}`} style={{ height: heightFor(open, size) }} inert={!open}>
-        <div ref={contentRef} className="split-content" style={resizable ? { height: '100%', minHeight: minSize } : undefined}>{children}</div>
+      <div id={id} ref={paneRef} className={`split-pane ${direction}`} style={{ [dimension]: cssSize(open, size) }} inert={!open}>
+        <div className="split-content" style={row ? { minWidth: minSize } : { minHeight: minSize }}>{children}</div>
       </div>
     </>
   );

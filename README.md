@@ -15,6 +15,9 @@ can rearrange, explore and export.
   of the whole map.
 - **Browse records**: select a table to see its data in a scrollable, paginated
   table, with a search across all columns.
+- **Migration history**: replay a database's migrations (TypeORM, or plain
+  `.sql` files) in a temporary database, browse the schema after each one and
+  compare any two. The user needs the right to create databases.
 - **Group tables** into clusters of tightly connected tables and hide the ones
   you don't need.
 - **Export** a PNG of the current view, a vector PDF of the whole diagram
@@ -107,8 +110,9 @@ app takes precedence, and blank fields fall back to them.
 | Tighter / sparser layout | The two arrow buttons; re-arranges the tables |
 | See a table's records | Click the table (or focus it and press <kbd>Enter</kbd>); click the background or press <kbd>Esc</kbd> in the panel to close |
 | Hide or show the records | **Records** button next to the database list |
-| Resize the records | Drag the divider above them (double-click to reset) |
-| Hide or show the toolbar | Drag its divider down; click it to bring the toolbar back |
+| Search the records | The search button in the records panel |
+| Browse the migration history | **Migrations** button or <kbd>M</kbd> |
+| Resize a view | Drag the divider next to it (double-click to reset, drag it shut to close) |
 | Go to a referenced table | Click an underlined foreign-key column |
 | See what references a key | Click a dotted-underlined primary-key column |
 | Highlight a table's relationships | Hover or select the table |
@@ -168,13 +172,15 @@ reload on <http://localhost:5173>.
 ├── server.js            HTTP server: static files and the /api routes
 ├── lib/
 │   ├── schema.js        Postgres introspection → tables and relationships
+│   ├── migrations.js    Migration history (typeorm-runner.js runs TypeORM files)
 │   ├── rows.js          One page of a table's records, with search
 │   └── connection.js    Connection settings (.env defaults) and pool cache
 ├── src/
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
 │   ├── DataPanel.jsx    Records of the selected table (search, pagination)
-│   ├── SplitPane.jsx    Resizable panes below the canvas
+│   ├── SplitPane.jsx    Resizable panes around the canvas
+│   ├── MigrationPanel.jsx, DiffView.jsx, diff.js  Migration history and schema diff
 │   ├── RelationEdge.jsx A foreign-key line, anchored to its column rows
 │   ├── layout.js        ELK layout and edge routing (in a Web Worker)
 │   ├── model.js         Table sizes, grouping, MySQL export, legacy import
@@ -193,6 +199,8 @@ reload on <http://localhost:5173>.
 | `POST /api/databases` | List the databases on a server |
 | `POST /api/schema` | Introspect one database |
 | `POST /api/rows` | One page of a table's records; also takes `table`, `search`, `page` (from 0) and `pageSize` (up to 200) |
+| `POST /api/migrations` | Generate the migration history of a database |
+| `POST /api/migrations/diff` | Compare two migrations; also takes `from` and `to` |
 
 `POST` bodies look like
 `{ "connection": { "server", "user", "password", "ssl" }, "database", "schema" }`;

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 const PAGE_SIZES = [25, 50, 100, 200];
 const SEARCH_DELAY_MS = 300;
@@ -47,9 +47,12 @@ const Grid = memo(function Grid({ result }) {
 /* Records of the selected table, one page at a time. `fetchRows` is null
    when the diagram isn't backed by a live database. Mounted with the
    table name as key, so search and page reset with the table. */
-function DataPanel({ table, fetchRows: fetcher, onClose }) {
+function DataPanel({ table, fetchRows: fetcher, snapshot, onClose }) {
   const fetchRows = table ? fetcher : null;
   const [input, setInput] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const inputRef = useRef(null);
+  const searchButtonRef = useRef(null);
   const [query, setQuery] = useState({ search: '', page: 0, pageSize: 50 });
   const [result, setResult] = useState(null); // kept on screen while the next page loads
   const [error, setError] = useState(null);
@@ -77,8 +80,12 @@ function DataPanel({ table, fetchRows: fetcher, onClose }) {
   const goTo = (page) => setQuery((q) => ({ ...q, page }));
   const onKeyDown = (e) => {
     if (e.key !== 'Escape') return;
-    // Escape in a filled search box clears it first.
-    if (e.target instanceof HTMLInputElement && input) { e.preventDefault(); setInput(''); } else onClose();
+    // In the search box Escape clears it, then collapses it, then closes.
+    if (e.target !== inputRef.current) onClose();
+    else if (input) { e.preventDefault(); setInput(''); } else { searchButtonRef.current.focus(); setSearchOpen(false); }
+  };
+  const toggleSearch = () => {
+    if (searchOpen) { setInput(''); setSearchOpen(false); } else { setSearchOpen(true); inputRef.current.focus(); }
   };
 
   const page = result?.page ?? 0;
@@ -94,14 +101,32 @@ function DataPanel({ table, fetchRows: fetcher, onClose }) {
         <h2 title={table ?? undefined}>{table ?? 'Records'}</h2>
         {result && !error && <span className="data-count">{total}{query.search ? ' matching' : ''} record{result.total === 1 ? '' : 's'}</span>}
         {fetchRows && (
-          <input
-            type="search"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Search all columns…"
-            aria-label={`Search records of ${table}`}
-            spellCheck={false}
-          />
+          <div className={`data-search${searchOpen ? ' open' : ''}`} role="search">
+            <input
+              ref={inputRef}
+              type="search"
+              tabIndex={searchOpen ? 0 : -1}
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => { if (!input) setSearchOpen(false); }}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Search all columns…"
+              aria-label={`Search records of ${table}`}
+              spellCheck={false}
+            />
+            <button
+              ref={searchButtonRef}
+              type="button"
+              className={`data-btn${searchOpen ? ' active' : ''}`}
+              aria-label={searchOpen ? 'Close search' : 'Search records'}
+              aria-expanded={searchOpen}
+              title={searchOpen ? 'Clear and close the search' : 'Search all columns'}
+              onMouseDown={(e) => e.preventDefault()} // keep focus: a blur would collapse the box before the click
+              onClick={toggleSearch}
+            >
+              <Icon d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5" />
+            </button>
+          </div>
         )}
         <button type="button" className="data-btn" aria-label="Close panel" title="Hide records" onClick={onClose}><Icon d="M6 6l12 12M18 6L6 18" /></button>
       </div>
@@ -109,7 +134,7 @@ function DataPanel({ table, fetchRows: fetcher, onClose }) {
       <div className={`data-scroll${loading && result ? ' loading' : ''}`} tabIndex={0} role="region" aria-label="Records" aria-busy={loading} key={`${page}:${pageSize}`}>
         {!fetchRows && (
           <div className="data-message">
-            {fetcher ? 'Click a table in the diagram to see its records.' : 'This diagram isn’t connected to a database. Pick a database below to see its records.'}
+            {fetcher ? 'Click a table in the diagram to see its records.' : snapshot ? 'Migration snapshots have no records. Go back to the live schema to see them.' : 'This diagram isn’t connected to a database. Pick a database below to see its records.'}
           </div>
         )}
         {error && (

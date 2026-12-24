@@ -13,6 +13,7 @@ export default function Toolbar({
   mode, onToggleTheme,
   onExportJson, onExportSql, onExportPng, onExportPdf, exporting, onImport,
   disabled,
+  showMigrationPanel, onToggleMigrationPanel,
 }) {
   const fileInput = useRef(null);
   const themeTitle = mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
@@ -55,6 +56,17 @@ export default function Toolbar({
             disabled={disabled}
           >
             <Icon><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M3 15h18M9 10v10" /></Icon>
+          </button>
+          <button
+            type="button"
+            className={showMigrationPanel ? 'active' : undefined}
+            aria-label="Migrations"
+            aria-expanded={showMigrationPanel}
+            aria-controls="migration-pane"
+            data-tooltip="Migrations: generate, browse and compare the schema history (M)"
+            onClick={onToggleMigrationPanel}
+          >
+            <Icon d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" />
           </button>
         </div>
 
