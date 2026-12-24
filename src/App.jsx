@@ -10,6 +10,7 @@ import HoverLabel from './HoverLabel.jsx';
 import { exportViewPng } from './capture.js';
 import { exportDiagramVectorPdf } from './pdfExport.js';
 import { maxFittingFontSize, previewFontReady, previewFontSize } from './previewFont.js';
+import DataPanel from './DataPanel.jsx';
 import Toolbar from './Toolbar.jsx';
 import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
@@ -101,6 +102,7 @@ export default function App() {
   const [hiddenGroups, setHiddenGroups] = useState(() => new Set());
   const [groupMenuAnchor, setGroupMenuAnchor] = useState(null);
   const [refsMenu, setRefsMenu] = useState(null); // { anchor, table, column }
+  const [dataTable, setDataTable] = useState(null); // table whose records are shown
   const sourceRef = useRef(source);
   sourceRef.current = source;
 
@@ -146,6 +148,7 @@ export default function App() {
     setSource(nextSource);
     setHiddenGroups(new Set());
     setRefsMenu(null);
+    setDataTable(null);
     setHoveredTable(null);
     setNodes(normalized.tables.map((t) => {
       const { width, height } = tableSize(t);
@@ -298,6 +301,25 @@ export default function App() {
     return schema.relationships.filter((r) => r.target === refsMenu.table && r.targetColumn === refsMenu.column);
   }, [refsMenu, schema]);
 
+  /* ---------- Records of the selected table ---------- */
+  const fetchRows = useMemo(() => (source.kind === 'db'
+    ? (params, signal) => api('/api/rows', { connection: connectionRef.current, database: source.name, ...params }, signal)
+    : null), [source]);
+  const closeData = useCallback(() => setDataTable(null), []);
+  const shownDataTable = dataTable && !hiddenTables.has(dataTable) ? dataTable : null;
+  // Opening the panel shrinks the canvas: pan up if it would cover the table.
+  const dataOpen = !!shownDataTable;
+  useEffect(() => {
+    const node = dataOpen && getInternalNode(shownDataTable);
+    if (!node) return;
+    const { x, y, zoom: z } = getViewport();
+    const margin = 16;
+    const top = node.internals.positionAbsolute.y * z + y;
+    const bottom = top + (node.measured?.height ?? 0) * z;
+    const shift = Math.min(bottom + margin - viewportRef.current.clientHeight, top - margin);
+    if (shift > 0) setViewport({ x, y: y - shift, zoom: z }, { duration: 250 });
+  }, [dataOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* ---------- Theme ---------- */
   const toggleTheme = () => {
     const next = mode === 'dark' ? 'light' : 'dark';
@@ -340,6 +362,9 @@ export default function App() {
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t.closest?.('#data-panel')) return; // arrows scroll the records there
+      // React Flow selects the focused table on Enter/Space; show its records too.
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('.react-flow__node')) { setDataTable(t.dataset.id); return; }
       const vp = getViewport();
       const step = 60;
       const pan = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] }[e.key];
@@ -434,7 +459,10 @@ export default function App() {
             onNodeDragStop={() => writePositions(sourceRef.current, getNodes())}
             onNodeMouseEnter={(_, n) => setHoveredTable(n.id)}
             onNodeMouseLeave={() => setHoveredTable(null)}
-            onPaneClick={() => setRefsMenu(null)}
+            onNodeClick={(_, n) => setDataTable(n.id)}
+            // Dragging selects a table: an open panel follows, a closed one stays closed.
+            onNodeDragStart={(_, n) => setDataTable((open) => open && n.id)}
+            onPaneClick={() => { setRefsMenu(null); setDataTable(null); }}
             onMoveStart={() => setRefsMenu(null)}
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
@@ -450,6 +478,8 @@ export default function App() {
           <div id="placeholder-banner">Sample data — not a real schema. Pick a database below to load your actual tables.</div>
         )}
       </div>
+
+      {shownDataTable && <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} onClose={closeData} />}
 
       <Toolbar
         databases={databases}
@@ -480,7 +510,7 @@ export default function App() {
         disabled={!!loading}
       />
       <div id="hint">
-        drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
+        click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
       </div>
 
       {connMenuAnchor && connection && (

@@ -13,6 +13,8 @@ can rearrange, explore and export.
   primary key to list everything that references it, hover a table to
   highlight its relationships, hold <kbd>Ctrl</kbd> for a names-only overview
   of the whole map.
+- **Browse records**: select a table to see its data in a scrollable, paginated
+  table, with a search across all columns.
 - **Group tables** into clusters of tightly connected tables and hide the ones
   you don't need.
 - **Export** a PNG of the current view, a vector PDF of the whole diagram
@@ -29,7 +31,8 @@ with a small Node.js server for database access.
 
 - Node.js 18 or newer
 - Network access to a PostgreSQL server (any recent version) with a user that
-  can read `information_schema` for the schema you want to view
+  can read `information_schema` for the schema you want to view (and `SELECT`
+  on the tables whose records you want to browse)
 
 ## Getting started
 
@@ -85,7 +88,9 @@ app takes precedence, and blank fields fall back to them.
   SSL setting are remembered in the browser; the password has to be entered
   again after a reload.
 - **Only run the server where you trust the network.** It connects to whatever
-  database server the app asks for and returns schema information. It listens
+  database server the app asks for and returns schema information **and table
+  records**. Anyone who can reach the server can read what the `.env` user can
+  read, so use a user with limited rights. It listens
   on all interfaces by default; set `HOST=127.0.0.1` to keep it local.
   Cross-origin API calls are refused (unless listed in `CORS_ORIGINS`), so
   other websites you visit can't use it.
@@ -100,6 +105,7 @@ app takes precedence, and blank fields fall back to them.
 | Move a table | Drag it; positions are saved per database |
 | Re-arrange everything | **Auto layout** button (discards manual positions) |
 | Tighter / sparser layout | The two arrow buttons; re-arranges the tables |
+| See a table's records | Click the table (or focus it and press <kbd>Enter</kbd>); click the background or press <kbd>Esc</kbd> in the panel to close |
 | Go to a referenced table | Click an underlined foreign-key column |
 | See what references a key | Click a dotted-underlined primary-key column |
 | Highlight a table's relationships | Hover or select the table |
@@ -159,10 +165,12 @@ reload on <http://localhost:5173>.
 ├── server.js            HTTP server: static files and the /api routes
 ├── lib/
 │   ├── schema.js        Postgres introspection → tables and relationships
+│   ├── rows.js          One page of a table's records, with search
 │   └── connection.js    Connection settings (.env defaults) and pool cache
 ├── src/
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
+│   ├── DataPanel.jsx    Records of the selected table (search, pagination)
 │   ├── RelationEdge.jsx A foreign-key line, anchored to its column rows
 │   ├── layout.js        ELK layout and edge routing (in a Web Worker)
 │   ├── model.js         Table sizes, grouping, MySQL export, legacy import
@@ -180,6 +188,7 @@ reload on <http://localhost:5173>.
 | `GET /api/connection` | The default connection settings from `.env` (never the password) |
 | `POST /api/databases` | List the databases on a server |
 | `POST /api/schema` | Introspect one database |
+| `POST /api/rows` | One page of a table's records; also takes `table`, `search`, `page` (from 0) and `pageSize` (up to 200) |
 
 `POST` bodies look like
 `{ "connection": { "server", "user", "password", "ssl" }, "database", "schema" }`;

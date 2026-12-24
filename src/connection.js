@@ -41,13 +41,14 @@ export function clearSavedConnection() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
 }
 
-export async function api(path, body) {
+export async function api(path, body, signal) {
   let res;
   try {
     res = await fetch(path, body === undefined ? undefined : {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     });
   } catch {
     throw new Error("Can't reach the app server.");

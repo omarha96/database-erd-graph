@@ -12,12 +12,17 @@
  *   GET|POST /api/databases
  *     Lists the databases the Postgres user can connect to.
  *
+ *   POST /api/rows
+ *     One page of a table's records, optionally filtered by a search
+ *     term — see lib/rows.js.
+ *
  *   GET /api/connection
  *     The .env connection defaults (never the password) used to prefill
  *     the connection menu.
  *
  * POST bodies are { connection: { server, user, password, ssl },
- * database, schema }; blank fields fall back to .env (lib/connection.js).
+ * database, schema } (plus { table, search, page, pageSize } for
+ * /api/rows); blank fields fall back to .env (lib/connection.js).
  * GET requests use .env only, with ?database= / ?schema=.
  *
  * The desktop app (desktop/src-tauri) bundles this server as a standalone
@@ -37,6 +42,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { fetchSchema } = require('./lib/schema');
+const { fetchRows } = require('./lib/rows');
 const { publicDefaults, resolveConnection, poolFor } = require('./lib/connection');
 
 const PORT = process.env.PORT || 4440;
@@ -105,6 +111,7 @@ function readJsonBody(req) {
 async function requestParams(req, query) {
   const body = req.method === 'POST' ? await readJsonBody(req) : {};
   return {
+    body,
     conn: resolveConnection(body.connection || {}),
     database: body.database || query.get('database') || undefined,
     schema: body.schema || query.get('schema') || process.env.PGSCHEMA || 'public',
@@ -118,6 +125,17 @@ async function handleSchemaRequest(req, res, query) {
   } catch (err) {
     console.error('/api/schema failed:', err.message);
     sendJson(res, 502, { error: 'Could not read schema from Postgres.', detail: err.message });
+  }
+}
+
+async function handleRowsRequest(req, res, query) {
+  try {
+    const { body, conn, database, schema } = await requestParams(req, query);
+    const { table, search, page, pageSize } = body;
+    sendJson(res, 200, await fetchRows(poolFor(conn, database), { schema, table, search, page, pageSize }));
+  } catch (err) {
+    console.error('/api/rows failed:', err.message);
+    sendJson(res, 502, { error: 'Could not read records from Postgres.', detail: err.message });
   }
 }
 
@@ -166,6 +184,11 @@ const server = http.createServer((req, res) => {
 
   if (isRead && urlPath === '/api/databases') {
     handleDatabasesRequest(req, res, requestUrl.searchParams);
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/rows') {
+    handleRowsRequest(req, res, requestUrl.searchParams);
     return;
   }
 
