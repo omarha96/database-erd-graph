@@ -47,7 +47,8 @@ const Grid = memo(function Grid({ result }) {
 /* Records of the selected table, one page at a time. `fetchRows` is null
    when the diagram isn't backed by a live database. Mounted with the
    table name as key, so search and page reset with the table. */
-function DataPanel({ table, fetchRows, onClose }) {
+function DataPanel({ table, fetchRows: fetcher, onClose }) {
+  const fetchRows = table ? fetcher : null;
   const [input, setInput] = useState('');
   const [query, setQuery] = useState({ search: '', page: 0, pageSize: 50 });
   const [result, setResult] = useState(null); // kept on screen while the next page loads
@@ -88,9 +89,9 @@ function DataPanel({ table, fetchRows, onClose }) {
   const busy = loading || !!error || !result;
 
   return (
-    <section id="data-panel" aria-label={`Records of ${table}`} onKeyDown={onKeyDown}>
+    <section id="data-panel" aria-label={table ? `Records of ${table}` : 'Records'} onKeyDown={onKeyDown}>
       <div className="data-header">
-        <h2 title={table}>{table}</h2>
+        <h2 title={table ?? undefined}>{table ?? 'Records'}</h2>
         {result && !error && <span className="data-count">{total}{query.search ? ' matching' : ''} record{result.total === 1 ? '' : 's'}</span>}
         {fetchRows && (
           <input
@@ -102,11 +103,15 @@ function DataPanel({ table, fetchRows, onClose }) {
             spellCheck={false}
           />
         )}
-        <button type="button" className="data-btn" aria-label="Close records" title="Close" onClick={onClose}><Icon d="M6 6l12 12M18 6L6 18" /></button>
+        <button type="button" className="data-btn" aria-label="Close panel" title="Hide records" onClick={onClose}><Icon d="M6 6l12 12M18 6L6 18" /></button>
       </div>
 
       <div className={`data-scroll${loading && result ? ' loading' : ''}`} tabIndex={0} role="region" aria-label="Records" aria-busy={loading} key={`${page}:${pageSize}`}>
-        {!fetchRows && <div className="data-message">This diagram isn’t connected to a database. Pick a database below to see its records.</div>}
+        {!fetchRows && (
+          <div className="data-message">
+            {fetcher ? 'Click a table in the diagram to see its records.' : 'This diagram isn’t connected to a database. Pick a database below to see its records.'}
+          </div>
+        )}
         {error && (
           <div className="data-message" role="alert">
             <span className="connection-status error">Could not load records: {error}</span>

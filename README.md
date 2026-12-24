@@ -106,6 +106,9 @@ app takes precedence, and blank fields fall back to them.
 | Re-arrange everything | **Auto layout** button (discards manual positions) |
 | Tighter / sparser layout | The two arrow buttons; re-arranges the tables |
 | See a table's records | Click the table (or focus it and press <kbd>Enter</kbd>); click the background or press <kbd>Esc</kbd> in the panel to close |
+| Hide or show the records | **Records** button next to the database list |
+| Resize the records | Drag the divider above them (double-click to reset) |
+| Hide or show the toolbar | Drag its divider down; click it to bring the toolbar back |
 | Go to a referenced table | Click an underlined foreign-key column |
 | See what references a key | Click a dotted-underlined primary-key column |
 | Highlight a table's relationships | Hover or select the table |
@@ -171,6 +174,7 @@ reload on <http://localhost:5173>.
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
 │   ├── DataPanel.jsx    Records of the selected table (search, pagination)
+│   ├── SplitPane.jsx    Resizable panes below the canvas
 │   ├── RelationEdge.jsx A foreign-key line, anchored to its column rows
 │   ├── layout.js        ELK layout and edge routing (in a Web Worker)
 │   ├── model.js         Table sizes, grouping, MySQL export, legacy import

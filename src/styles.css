@@ -52,7 +52,7 @@ button { color: var(--fb-text); font: inherit; }
 }
 #erd-viewport {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 120px;
   position: relative;
   overflow: hidden;
   border-radius: 12px;
@@ -158,11 +158,12 @@ button { color: var(--fb-text); font: inherit; }
   box-shadow: 0 4px 14px rgba(0,0,0,0.2);
   pointer-events: none;
 }
-#zoom-controls { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; padding: 12px 0 0; user-select: none; }
+#zoom-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; user-select: none; }
 .tool-group { display: flex; align-items: center; gap: 8px; padding: 0 14px; }
-.tool-group:first-child { padding-left: 0; }
-.tool-group:last-child { padding-right: 0; }
-.tool-group + .tool-group { border-left: 2px solid color-mix(in srgb, var(--fb-text) 25%, transparent); }
+.tool-line { display: contents; }
+.tool-line:first-child > .tool-group:first-child { padding-left: 0; }
+.tool-line:last-child > .tool-group:last-child { padding-right: 0; }
+.tool-group + .tool-group, .tool-line + .tool-line > .tool-group:first-child { border-left: 2px solid color-mix(in srgb, var(--fb-text) 25%, transparent); }
 #zoom-controls button {
   min-width: 36px;
   height: 36px;
@@ -181,7 +182,7 @@ button { color: var(--fb-text); font: inherit; }
 #zoom-controls button[disabled], #database-select[disabled] { opacity: 0.6; cursor: default; }
 #zoom-controls button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 #zoom-controls .text-btn { padding: 0 14px; font-size: 12px; font-weight: 600; }
-#zoom-controls .groups-active { border-color: var(--erd-accent); color: var(--erd-accent); }
+#zoom-controls .groups-active, #zoom-controls .active { border-color: var(--erd-accent); color: var(--erd-accent); }
 #spacing-label { font-size: 13px; color: var(--fb-text-sec); min-width: 34px; text-align: center; }
 #zoom-label { font-size: 13px; color: var(--fb-text-sec); min-width: 44px; text-align: center; }
 #database-select {
@@ -199,7 +200,7 @@ button { color: var(--fb-text); font: inherit; }
   font-weight: 600;
   cursor: pointer;
 }
-#hint { flex: 0 0 auto; font-size: 12px; color: var(--fb-text-sec); text-align: center; padding-top: 6px; user-select: none; }
+#hint { font-size: 12px; color: var(--fb-text-sec); text-align: center; padding-top: 6px; user-select: none; }
 
 /* ---------- Popovers ---------- */
 .popover {
@@ -285,7 +286,6 @@ button { color: var(--fb-text); font: inherit; }
 
 @media (max-width: 640px) {
   #erd-wrap { padding: 8px; }
-  .tool-group { padding: 0 6px; }
   #hint { display: none; }
 }
 
@@ -346,9 +346,9 @@ button { color: var(--fb-text); font: inherit; }
 }
 /* The connection button sits at the toolbar's left edge: anchor its
    tooltip left so it doesn't run off-screen. */
-#zoom-controls .tool-group:first-child > button:first-child::after { left: 0; transform: translateY(4px); }
-#zoom-controls .tool-group:first-child > button:first-child:hover::after,
-#zoom-controls .tool-group:first-child > button:first-child:focus-visible::after { transform: none; }
+#zoom-controls .tool-line:first-child > .tool-group:first-child > button:first-child::after { left: 0; transform: translateY(4px); }
+#zoom-controls .tool-line:first-child > .tool-group:first-child > button:first-child:hover::after,
+#zoom-controls .tool-line:first-child > .tool-group:first-child > button:first-child:focus-visible::after { transform: none; }
 
 /* ---------- Hold Ctrl: names-only map preview ----------
    Every table keeps its exact box and position; its contents fade out
@@ -457,9 +457,8 @@ button { color: var(--fb-text); font: inherit; }
 
 /* ---------- Records of the selected table ---------- */
 #data-panel {
-  flex: 0 0 auto;
-  height: clamp(200px, 42%, 480px);
-  margin-top: 12px;
+  height: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -538,4 +537,62 @@ button { color: var(--fb-text); font: inherit; }
 @media (max-width: 640px) {
   .data-count, .data-range, .data-footer label { display: none; }
   .data-pager { margin: 0 auto; }
+}
+
+/* ---------- Split panes below the canvas (SplitPane.jsx) ---------- */
+.split-pane { flex: 0 1 auto; min-height: 0; transition: height .22s ease; }
+.split-pane.dragging { transition: none; }
+.split-pane.dragging, .split-pane.closed { overflow: hidden; }
+#data-pane { overflow: hidden; }
+#toolbar-pane { flex-shrink: 0; }
+.split-content { box-sizing: border-box; }
+.split-divider {
+  flex: 0 0 14px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: flex-basis .22s ease, opacity .15s ease;
+}
+.split-divider::after {
+  content: '';
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fb-border);
+  transition: width .15s ease, background-color .15s ease;
+}
+.split-divider:hover::after, .split-divider:active::after, .split-divider:focus-visible::after { width: 72px; background: var(--erd-accent); }
+.split-divider:focus-visible { outline: none; }
+.split-divider.closed::after { background: var(--erd-accent); }
+.split-divider.hidden { flex-basis: 0; opacity: 0; pointer-events: none; overflow: hidden; }
+/* The gap is thin; give fingers a taller target over the canvas side. */
+@media (pointer: coarse) {
+  .split-divider:not(.hidden) { flex-basis: 18px; }
+  .split-divider::before { content: ''; position: absolute; inset: -10px 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .split-pane, .split-divider { transition: none; } }
+
+/* ---------- Small screens: the toolbar is two scrollable lines ---------- */
+@media (max-width: 760px) {
+  #zoom-controls { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; }
+  .tool-line {
+    display: flex;
+    justify-content: safe center;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .tool-line::-webkit-scrollbar { display: none; }
+  .tool-line > .tool-group { flex: 0 0 auto; padding: 0 10px; }
+  .tool-line:nth-child(n) > .tool-group:first-child { padding-left: 0; border-left: 0; }
+  .tool-line > .tool-group:last-child { padding-right: 0; }
+  #zoom-controls button { flex: 0 0 auto; }
+  #zoom-controls #database-select { width: 150px; }
+  /* A scrolling line would clip them. */
+  #zoom-controls button[data-tooltip]::after { display: none; }
 }

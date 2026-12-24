@@ -11,6 +11,7 @@ import { exportViewPng } from './capture.js';
 import { exportDiagramVectorPdf } from './pdfExport.js';
 import { maxFittingFontSize, previewFontReady, previewFontSize } from './previewFont.js';
 import DataPanel from './DataPanel.jsx';
+import SplitPane from './SplitPane.jsx';
 import Toolbar from './Toolbar.jsx';
 import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
@@ -29,6 +30,16 @@ const VIRTUALIZE_THRESHOLD = 120;
 const SPACING_STEPS = [0.5, 0.7, 1, 1.4, 1.9, 2.6];
 function readSpacing() {
   try { const v = Number(localStorage.getItem('erd-spacing')); return SPACING_STEPS.includes(v) ? v : 1; } catch { return 1; }
+}
+
+// Panes below the canvas: the records' share of the height, and whether
+// the toolbar is shown.
+const DEFAULT_DATA_SIZE = 0.42;
+function readPanes() {
+  try {
+    const { dataSize, toolbarOpen } = JSON.parse(localStorage.getItem('erd-panes')) || {};
+    return { dataSize: dataSize > 0 && dataSize < 1 ? dataSize : DEFAULT_DATA_SIZE, toolbarOpen: toolbarOpen !== false };
+  } catch { return { dataSize: DEFAULT_DATA_SIZE, toolbarOpen: true }; }
 }
 
 /* ---------- Saved table positions (per data source, in localStorage) ---------- */
@@ -103,6 +114,11 @@ export default function App() {
   const [groupMenuAnchor, setGroupMenuAnchor] = useState(null);
   const [refsMenu, setRefsMenu] = useState(null); // { anchor, table, column }
   const [dataTable, setDataTable] = useState(null); // table whose records are shown
+  const [dataOpen, setDataOpen] = useState(false);
+  const [panes, setPanes] = useState(readPanes);
+  useEffect(() => {
+    try { localStorage.setItem('erd-panes', JSON.stringify(panes)); } catch { /* ignore */ }
+  }, [panes]);
   const sourceRef = useRef(source);
   sourceRef.current = source;
 
@@ -149,6 +165,7 @@ export default function App() {
     setHiddenGroups(new Set());
     setRefsMenu(null);
     setDataTable(null);
+    setDataOpen(false);
     setHoveredTable(null);
     setNodes(normalized.tables.map((t) => {
       const { width, height } = tableSize(t);
@@ -305,19 +322,24 @@ export default function App() {
   const fetchRows = useMemo(() => (source.kind === 'db'
     ? (params, signal) => api('/api/rows', { connection: connectionRef.current, database: source.name, ...params }, signal)
     : null), [source]);
-  const closeData = useCallback(() => setDataTable(null), []);
+  // Closing keeps the table (and its page and search) for when it reopens.
+  const closeData = useCallback(() => setDataOpen(false), []);
+  const showData = (table) => { setDataTable(table); setDataOpen(true); };
   const shownDataTable = dataTable && !hiddenTables.has(dataTable) ? dataTable : null;
   // Opening the panel shrinks the canvas: pan up if it would cover the table.
-  const dataOpen = !!shownDataTable;
   useEffect(() => {
-    const node = dataOpen && getInternalNode(shownDataTable);
-    if (!node) return;
-    const { x, y, zoom: z } = getViewport();
-    const margin = 16;
-    const top = node.internals.positionAbsolute.y * z + y;
-    const bottom = top + (node.measured?.height ?? 0) * z;
-    const shift = Math.min(bottom + margin - viewportRef.current.clientHeight, top - margin);
-    if (shift > 0) setViewport({ x, y: y - shift, zoom: z }, { duration: 250 });
+    if (!dataOpen || !shownDataTable) return undefined;
+    const id = setTimeout(() => { // once the pane has finished opening
+      const node = getInternalNode(shownDataTable);
+      if (!node) return;
+      const { x, y, zoom: z } = getViewport();
+      const margin = 16;
+      const top = node.internals.positionAbsolute.y * z + y;
+      const bottom = top + (node.measured?.height ?? 0) * z;
+      const shift = Math.min(bottom + margin - viewportRef.current.clientHeight, top - margin);
+      if (shift > 0) setViewport({ x, y: y - shift, zoom: z }, { duration: 250 });
+    }, 260);
+    return () => clearTimeout(id);
   }, [dataOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- Theme ---------- */
@@ -364,7 +386,7 @@ export default function App() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (t.closest?.('#data-panel')) return; // arrows scroll the records there
       // React Flow selects the focused table on Enter/Space; show its records too.
-      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('.react-flow__node')) { setDataTable(t.dataset.id); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('.react-flow__node')) { showData(t.dataset.id); return; }
       const vp = getViewport();
       const step = 60;
       const pan = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] }[e.key];
@@ -459,10 +481,10 @@ export default function App() {
             onNodeDragStop={() => writePositions(sourceRef.current, getNodes())}
             onNodeMouseEnter={(_, n) => setHoveredTable(n.id)}
             onNodeMouseLeave={() => setHoveredTable(null)}
-            onNodeClick={(_, n) => setDataTable(n.id)}
+            onNodeClick={(_, n) => showData(n.id)}
             // Dragging selects a table: an open panel follows, a closed one stays closed.
-            onNodeDragStart={(_, n) => setDataTable((open) => open && n.id)}
-            onPaneClick={() => { setRefsMenu(null); setDataTable(null); }}
+            onNodeDragStart={(_, n) => { if (dataOpen) setDataTable(n.id); }}
+            onPaneClick={() => { setRefsMenu(null); closeData(); }}
             onMoveStart={() => setRefsMenu(null)}
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
@@ -479,39 +501,62 @@ export default function App() {
         )}
       </div>
 
-      {shownDataTable && <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} onClose={closeData} />}
+      <SplitPane
+        id="data-pane"
+        label="records"
+        open={dataOpen}
+        onOpenChange={setDataOpen}
+        size={panes.dataSize}
+        defaultSize={DEFAULT_DATA_SIZE}
+        onSizeChange={(dataSize) => setPanes((p) => ({ ...p, dataSize }))}
+        minSize={150}
+        canvasRef={viewportRef}
+        hideDividerWhenClosed
+      >
+        <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} onClose={closeData} />
+      </SplitPane>
 
-      <Toolbar
-        databases={databases}
-        connectionLabel={connInfo ? `${connInfo.user}@${connInfo.server}` : 'not connected, click to set up'}
-        connected={!!connInfo}
-        onToggleConnectionMenu={(rect) => setConnMenuAnchor((a) => (a ? null : rect))}
-        selectedDatabase={source.kind === 'db' ? source.name : ''}
-        onSelectDatabase={onSelectDatabase}
-        groupsActive={hiddenGroups.size > 0}
-        onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
-        onRelayout={() => relayout()}
-        onRandomizeLayout={randomizeLayout}
-        spacing={spacing}
-        spacingSteps={SPACING_STEPS}
-        onSpacing={changeSpacing}
-        zoom={zoom}
-        onZoomIn={() => zoomBy(0.15)}
-        onZoomOut={() => zoomBy(-0.15)}
-        onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
-        mode={mode}
-        onToggleTheme={toggleTheme}
-        onExportJson={exportJson}
-        onExportSql={exportSql}
-        onExportPng={exportPng}
-        onExportPdf={exportPdf}
-        exporting={exporting}
-        onImport={importFile}
-        disabled={!!loading}
-      />
-      <div id="hint">
-        click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
-      </div>
+      <SplitPane
+        id="toolbar-pane"
+        label="toolbar"
+        open={panes.toolbarOpen}
+        onOpenChange={(toolbarOpen) => setPanes((p) => ({ ...p, toolbarOpen }))}
+        canvasRef={viewportRef}
+      >
+        <Toolbar
+          dataOpen={dataOpen}
+          onToggleData={() => setDataOpen((open) => !open)}
+          databases={databases}
+          connectionLabel={connInfo ? `${connInfo.user}@${connInfo.server}` : 'not connected, click to set up'}
+          connected={!!connInfo}
+          onToggleConnectionMenu={(rect) => setConnMenuAnchor((a) => (a ? null : rect))}
+          selectedDatabase={source.kind === 'db' ? source.name : ''}
+          onSelectDatabase={onSelectDatabase}
+          groupsActive={hiddenGroups.size > 0}
+          onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
+          onRelayout={() => relayout()}
+          onRandomizeLayout={randomizeLayout}
+          spacing={spacing}
+          spacingSteps={SPACING_STEPS}
+          onSpacing={changeSpacing}
+          zoom={zoom}
+          onZoomIn={() => zoomBy(0.15)}
+          onZoomOut={() => zoomBy(-0.15)}
+          onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
+          mode={mode}
+          onToggleTheme={toggleTheme}
+          onExportJson={exportJson}
+          onExportSql={exportSql}
+          onExportPng={exportPng}
+          onExportPdf={exportPdf}
+          exporting={exporting}
+          onImport={importFile}
+          disabled={!!loading}
+        />
+        <div id="hint">
+          click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
+        </div>
+      </SplitPane>
 
       {connMenuAnchor && connection && (
         <ConnectionMenu
