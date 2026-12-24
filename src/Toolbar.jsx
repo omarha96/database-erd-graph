@@ -1,8 +1,8 @@
 import { useRef } from 'react';
-import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarLine, ToolbarValue } from './ui/index.js';
+import { Icon, Toolbar, ToolbarButton, ToolbarGroup, ToolbarLine, ToolbarValue } from './ui/index.js';
 
 export default function AppToolbar({
-  databases, selectedDatabase, onSelectDatabase, connectionLabel, connected, onToggleConnectionMenu,
+  sourceName, connectionLabel, connected, connectionOpen, onToggleConnection,
   dataOpen, onToggleData,
   groupsActive, onToggleGroupMenu, onRelayout, onRandomizeLayout,
   spacing, spacingSteps, onSpacing,
@@ -20,28 +20,20 @@ export default function AppToolbar({
       {/* On small screens each line is one scrollable row. */}
       <ToolbarLine>
         <ToolbarGroup label="Data source">
-          <ToolbarButton
-            data-popover-toggle
-            label="Database connection"
-            className={connected ? undefined : 'disconnected'}
-            tooltip={`Connection — ${connectionLabel}`}
-            onClick={(e) => { e.stopPropagation(); onToggleConnectionMenu(e.currentTarget.getBoundingClientRect()); }}
+          <button
+            type="button"
+            id="source-button"
+            className={`ui-input${connectionOpen ? ' active' : ''}${connected ? '' : ' disconnected'}`}
+            aria-label={`Database: ${sourceName}`}
+            aria-expanded={connectionOpen}
+            aria-controls="connection-pane"
+            data-tooltip={`Servers and databases — ${connectionLabel}`}
+            onClick={onToggleConnection}
             disabled={disabled}
           >
-            <rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" />
-          </ToolbarButton>
-          <select
-            id="database-select"
-            className="ui-input"
-            aria-label="Select Postgres database"
-            title="Choose which Postgres database to introspect — the schema loads automatically"
-            value={selectedDatabase}
-            onChange={(e) => onSelectDatabase(e.target.value)}
-            disabled={disabled}
-          >
-            <option value="">Sample data (no database)</option>
-            {databases.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
+            <Icon><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></Icon>
+            <span>{sourceName}</span>
+          </button>
           <ToolbarButton
             active={dataOpen}
             label={dataOpen ? 'Hide records' : 'Show records'}

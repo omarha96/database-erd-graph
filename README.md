@@ -50,13 +50,14 @@ npm start
 Open <http://localhost:4440>. A sample schema is shown until you connect to a
 database.
 
-To connect, click the **server icon** at the left of the toolbar, enter the
-server, username and password, and press **Connect**. The dropdown next to it
-then lists the server's databases; pick one to load its schema.
+To connect, click the **database button** at the left of the toolbar. The
+Databases panel lists your servers and the databases of the one in use; pick a
+database to load its schema. **+** adds a server.
 
-The server field accepts `host`, `host:port`, or a full connection URL such as
-`postgres://user@db.example.com:5432/mydb?sslmode=require`. Tick **Use SSL**
-for hosted databases (it encrypts the connection without verifying the
+You can paste a full connection URL such as
+`postgres://user@db.example.com:5432/mydb?sslmode=require` as the host to fill
+in the whole form. If you name a database, it opens right away. Tick **Use
+SSL** for hosted databases (it encrypts the connection without verifying the
 server's certificate, like `sslmode=require`).
 
 ## Configuration
@@ -74,8 +75,8 @@ edit it:
 | `PGSCHEMA` | `public` | Schema to introspect |
 | `CORS_ORIGINS` | – | Extra origins allowed to call the API cross-origin (comma-separated) |
 
-These values only **prefill** the connection menu; anything entered in the
-app takes precedence, and blank fields fall back to them.
+The connection they describe is listed as the **default** server in the
+Databases panel, next to any you add there.
 
 ## Security
 
@@ -87,9 +88,9 @@ app takes precedence, and blank fields fall back to them.
 - **The `.env` password never reaches the browser.** The app only learns
   whether one is set. It is used only when connecting to the `.env` server as
   the `.env` user, so it can't be redirected to another server.
-- **Passwords typed into the app are not stored.** The server, username and
-  SSL setting are remembered in the browser; the password has to be entered
-  again after a reload.
+- **Passwords typed into the app are not stored.** The server, username,
+  database and SSL setting are remembered in the browser; the password has to
+  be entered again after a reload.
 - **Only run the server where you trust the network.** It connects to whatever
   database server the app asks for and returns schema information **and table
   records**. Anyone who can reach the server can read what the `.env` user can
@@ -205,7 +206,7 @@ reload on <http://localhost:5173>.
 | `POST /api/migrations/diff` | Compare two migrations; also takes `from` and `to` |
 
 `POST` bodies look like
-`{ "connection": { "server", "user", "password", "ssl" }, "database", "schema" }`;
+`{ "connection": { "server", "user", "password", "ssl", "database" }, "database", "schema" }`;
 blank fields fall back to `.env`. `GET /api/databases` and
 `GET /api/schema?database=<name>` use `.env` only.
 

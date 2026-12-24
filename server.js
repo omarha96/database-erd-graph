@@ -18,10 +18,10 @@
  *
  *   GET /api/connection
  *     The .env connection defaults (never the password) used to prefill
- *     the connection menu.
+ *     the Databases panel.
  *
- * POST bodies are { connection: { server, user, password, ssl },
- * database, schema } (plus { table, search, page, pageSize } for
+ * POST bodies are { connection: { server, user, password, ssl,
+ * database }, database, schema } (plus { table, search, page, pageSize } for
  * /api/rows); blank fields fall back to .env (lib/connection.js).
  * GET requests use .env only, with ?database= / ?schema=.
  *
@@ -44,7 +44,7 @@ const path = require('path');
 const { fetchSchema } = require('./lib/schema');
 const { fetchRows } = require('./lib/rows');
 const crypto = require('crypto');
-const { publicDefaults, resolveConnection, poolFor } = require('./lib/connection');
+const { publicDefaults, resolveConnection, poolFor, formatServer } = require('./lib/connection');
 const { generateMigrationHistory, compareMigrations } = require('./lib/migrations');
 
 const PORT = process.env.PORT || 4440;
@@ -145,10 +145,10 @@ async function handleDatabasesRequest(req, res, query) {
   try {
     const { conn } = await requestParams(req, query);
     const databases = await listDatabases(poolFor(conn));
-    sendJson(res, 200, { databases, server: `${conn.host}:${conn.port}`, user: conn.user });
+    sendJson(res, 200, { databases, server: formatServer(conn), user: conn.user });
   } catch (err) {
     console.error('/api/databases failed:', err.message);
-    sendJson(res, 502, { error: 'Could not list databases from Postgres.', detail: err.message });
+    sendJson(res, 502, { error: 'Could not list databases from Postgres.', detail: err.message, code: err.code });
   }
 }
 

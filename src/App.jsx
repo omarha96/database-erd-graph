@@ -14,13 +14,16 @@ import DataPanel from './DataPanel.jsx';
 import { PANE_ANIMATION_MS, useColorMode, useCompact, View, Workspace } from './ui/index.js';
 import theme from './theme.config.js';
 import Toolbar from './Toolbar.jsx';
-import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
+import ConnectionPanel from './ConnectionPanel.jsx';
+import { GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
 import { flashTable, setHoveredTable } from './highlightStore.js';
 import { layoutTables } from './layout.js';
 import { computeGroups, edgeId, normalizeSchema, parseMermaidSchema, tableSize, toMysqlDDL } from './model.js';
 import { sampleSchema } from './sampleSchema.js';
-import { api, clearSavedConnection, readSavedConnection, saveConnection } from './connection.js';
+import {
+  api, cleanSavedConnections, explainFailure, readSavedConnection, recallPassword, rememberPassword, saveConnection, serverKey,
+} from './connection.js';
 import MigrationPanel from './MigrationPanel.jsx';
 import DiffView from './DiffView.jsx';
 import { buildDiffLookups, applyDiffClasses, mergeForDiff } from './diff.js';
@@ -274,84 +277,104 @@ export default function App() {
   };
 
   /* ---------- Postgres connection ----------
-     Settings come from the connection menu; blank fields fall back to the
-     server's .env (whose password never reaches the browser). */
+     The server's .env provides the default; its password never reaches the
+     browser. */
   const [connDefaults, setConnDefaults] = useState(null);
-  const [connection, setConnection] = useState(null); // { server, user, password, ssl }
-  const [connInfo, setConnInfo] = useState(null); // { server, user } of the last successful connect
-  const [connMenuAnchor, setConnMenuAnchor] = useState(null);
-  // Refs are updated synchronously by connect(), so a load that follows
-  // it in the same tick already sees the new server.
-  const connectionRef = useRef(connection);
-  const connInfoRef = useRef(connInfo);
+  const [connection, setConnection] = useState(null); // the one in use: { server, user, ssl, database }
+  const [connecting, setConnecting] = useState(null); // the one being tried
+  const [connFailure, setConnFailure] = useState(null); // { entry, text, ... }, see explainFailure
+  const [connOpen, setConnOpen] = useState(false);
+  const [dbError, setDbError] = useState(null); // { name, text } of a database that wouldn't open
+  const connectionRef = useRef(null); // the same as `connection`, with its password
+  const connectAttempt = useRef(null);
 
   const loadDatabase = useCallback(async (name) => {
     setLoading(`Loading schema for "${name}"…`);
+    setDbError(null);
     try {
       const body = await api('/api/schema', { connection: connectionRef.current, database: name });
-      await showSchema(body, { kind: 'db', name, server: connInfoRef.current?.server });
+      await showSchema(body, { kind: 'db', name, server: connectionRef.current.server });
       setDbQueryParam(name);
+      return true;
     } catch (err) {
-      alert(`Could not load schema from "${name}":\n${err.message}\n\nCheck the connection settings and that Postgres is reachable.`);
-      setDbQueryParam('');
+      setDbError({ name, text: err.message });
+      setConnOpen(true);
+      return false;
     } finally {
       setLoading(null);
     }
   }, [showSchema]);
 
-  // Lists the server's databases; on success these settings become current.
-  const connect = useCallback(async (conn) => {
-    const body = await api('/api/databases', { connection: conn });
-    setConnection(conn);
-    connectionRef.current = conn;
-    connInfoRef.current = { server: body.server, user: body.user };
-    setConnInfo(connInfoRef.current);
-    setDatabases(body.databases);
-    return body;
+  const showSample = useCallback(() => {
+    setDbQueryParam('');
+    return showSchema(sampleSchema, SAMPLE_SOURCE);
+  }, [showSchema]);
+
+  // Lists the server's databases; on success it becomes the one in use.
+  // Resolves to the list, or null if it failed or another attempt replaced it.
+  const connect = useCallback(async (entry) => {
+    connectAttempt.current?.abort();
+    const attempt = new AbortController();
+    connectAttempt.current = attempt;
+    const conn = { ...entry, password: entry.password || recallPassword(entry) };
+    setConnecting(entry);
+    setConnFailure(null);
+    try {
+      const body = await api('/api/databases', { connection: conn }, attempt.signal);
+      if (attempt.signal.aborted) return null;
+      const next = { server: body.server, user: body.user, ssl: !!conn.ssl, database: conn.database };
+      // The open diagram belongs to the previous server.
+      const previous = connectionRef.current;
+      if (previous && serverKey(previous) !== serverKey(next) && !['sample', 'import'].includes(sourceRef.current.kind)) await showSample();
+      connectionRef.current = { ...next, password: conn.password };
+      rememberPassword(next, conn.password);
+      saveConnection(next);
+      setConnection(next);
+      setDatabases(body.databases);
+      setDbError(null);
+      return body.databases;
+    } catch (err) {
+      if (!attempt.signal.aborted) setConnFailure({ entry, ...explainFailure(err, conn) });
+      return null;
+    } finally {
+      if (connectAttempt.current === attempt) setConnecting(null);
+    }
+  }, [showSample]);
+  const cancelConnect = useCallback(() => {
+    connectAttempt.current?.abort();
+    connectAttempt.current = null;
+    setConnecting(null);
   }, []);
 
-  // Boot: sample schema, then .env defaults + saved settings, then the
-  // database list (and ?db= if present).
+  // Boot: sample schema, then the last used (or default) server, and the
+  // database in ?db= if there is one.
   useEffect(() => {
+    cleanSavedConnections();
     showSchema(sampleSchema, SAMPLE_SOURCE);
     (async () => {
       const defaults = await api('/api/connection').catch(() => null);
       setConnDefaults(defaults);
-      const saved = readSavedConnection();
-      const conn = {
-        server: saved?.server ?? defaults?.server ?? '',
-        user: saved?.user ?? defaults?.user ?? '',
-        password: '',
-        ssl: saved?.ssl ?? defaults?.ssl ?? false,
-      };
-      setConnection(conn);
-      connectionRef.current = conn;
-      try {
-        const body = await connect(conn);
-        saveConnection(conn);
-        const wanted = new URL(window.location.href).searchParams.get('db');
-        if (wanted && body.databases.includes(wanted)) loadDatabase(wanted);
-      } catch (err) {
-        console.warn('Could not list databases:', err.message);
-      }
+      if (connectAttempt.current) return; // the user was faster
+      const entry = readSavedConnection() || (defaults && { server: defaults.server, user: defaults.user, ssl: defaults.ssl });
+      const names = entry && await connect(entry);
+      if (names?.includes(openDatabaseName())) loadDatabase(openDatabaseName());
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onConnect = async (conn) => {
-    const body = await connect(conn);
-    saveConnection(conn);
-    // The open diagram belongs to the previous server; go back to the sample.
-    if (source.kind === 'db') { setDbQueryParam(''); showSchema(sampleSchema, SAMPLE_SOURCE); }
-    return body;
+  // On a small screen the panel covers much of the canvas: close it to show the result.
+  const openDatabase = async (name) => {
+    if (small) setConnOpen(false);
+    if (await loadDatabase(name) && small) setTimeout(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }), PANE_ANIMATION_MS);
   };
-  const onResetConnection = () => {
-    clearSavedConnection();
-    return { server: connDefaults?.server ?? '', user: connDefaults?.user ?? '', password: '', ssl: connDefaults?.ssl ?? false };
-  };
-
-  const onSelectDatabase = (name) => {
-    if (name) loadDatabase(name);
-    else { setDbQueryParam(''); showSchema(sampleSchema, SAMPLE_SOURCE); }
+  // Connects from the panel, and opens the database if it's clear which one.
+  const onConnect = async (entry) => {
+    // Set when the page was reloaded and only the password was missing.
+    const interrupted = !connectionRef.current && serverKey(readSavedConnection()) === serverKey(entry) && openDatabaseName();
+    const names = await connect(entry);
+    if (!names) return false;
+    const wanted = [interrupted, entry.database, names.length === 1 && names[0]].find((name) => names.includes(name));
+    if (wanted) openDatabase(wanted);
+    return true;
   };
 
   /* ---------- Group filter: hide tables instead of re-rendering ---------- */
@@ -524,7 +547,37 @@ export default function App() {
     };
   }, []);
 
+  const databaseName = ['db', 'migration', 'diff'].includes(source.kind) ? openDatabaseName() : '';
   const panes = [
+    {
+      id: 'connection-pane',
+      label: 'databases',
+      side: 'left',
+      open: connOpen,
+      onOpenChange: setConnOpen,
+      defaultSize: 0.25,
+      compactSize: 0.65,
+      minSize: small ? 200 : 260,
+      content: (
+        <ConnectionPanel
+          open={connOpen}
+          defaults={connDefaults}
+          connected={connection}
+          connecting={connecting}
+          failure={connFailure}
+          databases={databases}
+          database={databaseName}
+          databaseError={dbError}
+          showsSample={source.kind === 'sample'}
+          onConnect={onConnect}
+          onCancelConnect={cancelConnect}
+          onRefresh={() => connect(connection)}
+          onOpenDatabase={openDatabase}
+          onShowSample={showSample}
+          onClose={() => setConnOpen(false)}
+        />
+      ),
+    },
     {
       id: 'migration-pane',
       label: 'migrations',
@@ -535,7 +588,7 @@ export default function App() {
       minSize: small ? 150 : 240,
       content: (
         <MigrationPanel
-          database={['db', 'migration', 'diff'].includes(source.kind) ? openDatabaseName() : ''}
+          database={databaseName}
           migrations={migrationHistory}
           migrationDir={migrationDir}
           currentIndex={currentMigrationIndex}
@@ -619,7 +672,9 @@ export default function App() {
       </ErdActions.Provider>
       <HoverLabel stats={tableStats} />
       {source.kind === 'sample' && (
-        <div id="placeholder-banner">Sample data — not a real schema. Pick a database below to load your actual tables.</div>
+        <button type="button" id="placeholder-banner" onClick={() => setConnOpen(true)}>
+          Sample data. <span>{connection ? 'Choose a database' : 'Connect to a database'}</span>
+        </button>
       )}
     </View>
   );
@@ -628,12 +683,11 @@ export default function App() {
     <Toolbar
       dataOpen={dataOpen}
       onToggleData={() => setDataOpen((open) => !open)}
-      databases={databases}
-      connectionLabel={connInfo ? `${connInfo.user}@${connInfo.server}` : 'not connected, click to set up'}
-      connected={!!connInfo}
-      onToggleConnectionMenu={(rect) => setConnMenuAnchor((a) => (a ? null : rect))}
-      selectedDatabase={source.kind === 'db' ? source.name : isSnapshot ? openDatabaseName() : ''}
-      onSelectDatabase={onSelectDatabase}
+      sourceName={databaseName || (source.kind === 'import' ? source.name : 'Sample data')}
+      connectionLabel={connection ? `${connection.user}@${connection.server}` : connecting ? 'connecting…' : 'not connected'}
+      connected={!!connection || !!connecting}
+      connectionOpen={connOpen}
+      onToggleConnection={() => setConnOpen((open) => !open)}
       groupsActive={hiddenGroups.size > 0}
       onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
       onRelayout={() => relayout()}
@@ -669,18 +723,6 @@ export default function App() {
       footer="click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit"
     >
       <h1 className="sr-only">Database ERD viewer</h1>
-      {connMenuAnchor && connection && (
-        <ConnectionMenu
-          anchor={connMenuAnchor}
-          initial={connection}
-          defaults={connDefaults}
-          connected={connInfo}
-          databaseCount={databases.length}
-          onConnect={onConnect}
-          onReset={onResetConnection}
-          onClose={() => setConnMenuAnchor(null)}
-        />
-      )}
       {groupMenuAnchor && (
         <GroupMenu
           anchor={groupMenuAnchor}
