@@ -25,8 +25,12 @@
  * /api/rows); blank fields fall back to .env (lib/connection.js).
  * GET requests use .env only, with ?database= / ?schema=.
  *
+ *   POST /api/settings   (desktop app only)
+ *     Saves changed viewer settings — see lib/settings.js.
+ *
  * The desktop app (desktop/src-tauri) bundles this server as a standalone
- * binary and starts it on a private localhost port (PORT=0, HOST=127.0.0.1).
+ * binary and starts it on a private localhost port (PORT=0, HOST=127.0.0.1),
+ * with ERD_SETTINGS_FILE set to where the viewer's settings are kept.
  *
  * During development `npm run dev` runs Vite with hot reload and proxies
  * /api to this server.
@@ -47,9 +51,12 @@ const crypto = require('crypto');
 const { publicDefaults, resolveConnection, poolFor, formatServer } = require('./lib/connection');
 const { generateMigrationHistory, compareMigrations } = require('./lib/migrations');
 
+const { updateSettings, withSettings } = require('./lib/settings');
+
 const PORT = process.env.PORT || 4440;
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = process.env.ERD_PUBLIC_DIR || path.join(__dirname, 'dist');
+const SETTINGS_FILE = process.env.ERD_SETTINGS_FILE; // set by the desktop app only
 
 const DATABASES_QUERY = `
   select datname
@@ -91,14 +98,15 @@ function applyCors(req, res) {
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_SETTINGS_BYTES = 16 * 1024 * 1024; // table positions and routes of large schemas
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) { reject(new Error('Request body too large.')); req.destroy(); return; }
+      if (size > maxBytes) { reject(new Error('Request body too large.')); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on('end', () => {
@@ -211,6 +219,21 @@ async function handleMigrationDiffRequest(req, res, query) {
   }
 }
 
+async function handleSettingsRequest(req, res) {
+  // Requiring JSON makes other websites' requests need CORS approval, which they don't get.
+  if (!/^application\/json\b/.test(req.headers['content-type'] || '')) {
+    sendJson(res, 415, { error: 'Expected application/json.' });
+    return;
+  }
+  try {
+    updateSettings(SETTINGS_FILE, await readJsonBody(req, MAX_SETTINGS_BYTES));
+    sendJson(res, 200, {});
+  } catch (err) {
+    console.error('/api/settings failed:', err.message);
+    sendJson(res, 500, { error: 'Could not save settings.', detail: err.message });
+  }
+}
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -263,6 +286,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (SETTINGS_FILE && req.method === 'POST' && urlPath === '/api/settings') {
+    handleSettingsRequest(req, res);
+    return;
+  }
+
   if (req.method === 'GET' && urlPath === '/api/connection') {
     sendJson(res, 200, publicDefaults());
     return;
@@ -296,7 +324,7 @@ const server = http.createServer((req, res) => {
 
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-    res.end(content);
+    res.end(SETTINGS_FILE && urlPath === '/index.html' ? withSettings(content, SETTINGS_FILE) : content);
   });
 });
 
@@ -307,3 +335,7 @@ server.listen(PORT, HOST, () => {
     .find((i) => i.family === 'IPv4' && !i.internal)?.address;
   console.log(`ERD viewer running at http://localhost:${port}${lanIp && HOST !== '127.0.0.1' ? ` (LAN: http://${lanIp}:${port})` : ''}`);
 });
+
+// The desktop app holds this process's stdin open: when the app is gone,
+// however it ended, so is the backend.
+if (SETTINGS_FILE) process.stdin.on('end', () => process.exit()).resume();

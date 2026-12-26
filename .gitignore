@@ -16,5 +16,6 @@ dist/
 *.msi
 *.exe
 desktop/src-tauri/target/
-desktop/src-tauri/binaries/
+desktop/payload/
 desktop/sea/
+desktop/release/

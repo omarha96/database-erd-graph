@@ -122,17 +122,26 @@ Databases panel, next to any you add there.
 
 ## Desktop app
 
-The desktop app is one installer per platform (`.deb` on Linux, `.exe` setup
-on Windows, `.dmg` on macOS) with the backend built in: no separate server
-to run. It is a [Tauri](https://tauri.app) app that uses the system WebView
-(no bundled Chromium). On launch it starts `server.js`, compiled into a
-standalone Node executable, on a private `127.0.0.1` port that the LAN
-can't reach, and opens its window on it. The Node runtime accounts for most
-of the size (about 50 MB download).
+The desktop app is one file per platform, with everything built in: nothing to
+install and no separate server to run.
+
+| Platform | File | To run it |
+| --- | --- | --- |
+| Windows (x64) | `ERD-Viewer-<version>-windows-x64.exe` | Double-click |
+| macOS (Apple Silicon) | `ERD-Viewer-<version>-macos-arm64.dmg` | Open it and drag the app out |
+| Linux (x64) | `ERD-Viewer-<version>-linux-x64.AppImage` | `chmod +x`, then run it |
+
+It is a [Tauri](https://tauri.app) app that uses the system WebView (on
+Windows, the WebView2 runtime that comes with Windows 11 and current
+Windows 10). The first launch unpacks the backend (`server.js` compiled into a
+standalone Node executable) into your app data folder. Each launch starts it on
+a private `127.0.0.1` port that the LAN can't reach and opens the window on it.
+Saved servers, theme and layouts are kept in `settings.json` in the same folder
+(`com.erdviewer.app`); passwords are never saved.
 
 **Build on GitHub (all platforms).** `.github/workflows/desktop.yml` builds
-all three installers. Run **Desktop apps** from the Actions tab, or push a
-tag like `v2.0.0` to attach the installers to a release.
+each file and tests it by launching it. Run **Desktop apps** from the Actions
+tab, or push a tag like `v2.0.0` to publish the files as a release.
 
 **Build locally (your own OS only).** Install Node 25.5+ (for
 `--build-sea`), [Rust](https://rustup.rs) and the
@@ -144,12 +153,13 @@ librsvg2-dev libxdo-dev`), then run:
 npm run desktop
 ```
 
-The installer lands in `desktop/src-tauri/target/release/bundle/`. The first
-build compiles Tauri and can take ten minutes or more. App settings (name,
-window size, icon) are in `desktop/src-tauri/`.
+The file lands in `desktop/release/`. The first build compiles Tauri and can
+take ten minutes or more. App settings (name, window size, icon) are in
+`desktop/src-tauri/`. The command ends by launching the file and testing it
+against a temporary Postgres; `npm run desktop:test` repeats only that.
 
-The installers are not code-signed, so Windows and macOS show a warning the
-first time the app is opened.
+The files are not code-signed, so Windows and macOS show a warning the first
+time the app is opened.
 
 ## Development
 
@@ -165,7 +175,8 @@ reload on <http://localhost:5173>.
 | `npm run dev` | API server and Vite dev server |
 | `npm run build` | Production frontend into `dist/` |
 | `npm start` | Serve `dist/` and the API on port 4440 |
-| `npm run desktop` | Build the desktop app installer (Tauri + bundled backend) |
+| `npm run desktop` | Build the desktop app into `desktop/release/` and test it |
+| `npm run desktop:test` | Launch and test the built desktop app |
 
 ### Project layout
 
@@ -175,6 +186,7 @@ reload on <http://localhost:5173>.
 │   ├── schema.js        Postgres introspection → tables and relationships
 │   ├── migrations.js    Migration history (typeorm-runner.js runs TypeORM files)
 │   ├── rows.js          One page of a table's records, with search
+│   ├── settings.js      The desktop app's saved settings
 │   └── connection.js    Connection settings (.env defaults) and pool cache
 ├── src/
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
@@ -190,7 +202,7 @@ reload on <http://localhost:5173>.
 │   ├── pdfExport.js     Vector PDF export
 │   ├── capture.js       PNG export
 │   └── ...              Toolbar, menus, connection client, sample schema
-├── desktop/             Tauri app (src-tauri/), backend sidecar build, app icon
+├── desktop/             Tauri app (src-tauri/), its build and smoke test, app icon
 └── vite.config.mjs      Build config, including the credential guard
 ```
 

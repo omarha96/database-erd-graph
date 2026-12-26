@@ -9,7 +9,8 @@
     "build": "vite build",
     "start": "node server.js",
     "preview": "npm run build && node server.js",
-    "desktop": "npm run build && node desktop/build-sidecar.js && tauri build"
+    "desktop": "npm run build && node desktop/build.js && node desktop/smoke-test.js",
+    "desktop:test": "node desktop/smoke-test.js"
   },
   "engines": {
     "node": ">=18"
