@@ -6,13 +6,14 @@ const Icon = ({ d, children, style }) => (
 
 export default function Toolbar({
   databases, selectedDatabase, onSelectDatabase, connectionLabel, connected, onToggleConnectionMenu,
-  groupsActive, onToggleGroupMenu, onRelayout,
+  groupsActive, onToggleGroupMenu, onRelayout, onRandomizeLayout,
   spacing, spacingSteps, onSpacing,
   zoom, onZoomIn, onZoomOut, onFit,
   mode, onToggleTheme,
   onExportJson, onExportSql, onExportPng, onExportPdf, exporting, onImport,
   disabled,
   showMigrationPanel, onToggleMigrationPanel,
+  showTableList, onToggleTableList,
 }) {
   const fileInput = useRef(null);
   const themeTitle = mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
@@ -42,6 +43,19 @@ export default function Toolbar({
           <option value="">Sample data (no database)</option>
           {databases.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
+      </div>
+
+      <div className="tool-group" role="group" aria-label="Views">
+        <button
+          type="button"
+          aria-label="Tables list"
+          data-tooltip="Tables list: browse tables and expand their fields"
+          onClick={onToggleTableList}
+          className={showTableList ? 'active' : undefined}
+          aria-pressed={showTableList}
+        >
+          <Icon d="M4 6h16M4 12h16M4 18h16M8 9v0M8 15v0" />
+        </button>
         <button
           type="button"
           aria-label="Migrations"
@@ -68,6 +82,9 @@ export default function Toolbar({
         </button>
         <button type="button" aria-label="Auto layout" data-tooltip="Auto layout — discard dragged positions and re-arrange visible tables" onClick={onRelayout} disabled={disabled}>
           <Icon><rect x="9" y="2.5" width="6" height="5" rx="1" /><rect x="2.5" y="16.5" width="6" height="5" rx="1" /><rect x="15.5" y="16.5" width="6" height="5" rx="1" /><path d="M12 7.5v4.5M5.5 16.5V12h13v4.5" /></Icon>
+        </button>
+        <button type="button" aria-label="Randomize layout" data-tooltip="Randomize layout — try another tidy arrangement" onClick={onRandomizeLayout} disabled={disabled}>
+          <Icon d="M4 7h3c3.5 0 4.5 10 8 10h5M17 4l3 3-3 3M4 17h3c1.2 0 2.1-1.1 2.8-2.5M17 20l3-3-3-3" />
         </button>
       </div>
 

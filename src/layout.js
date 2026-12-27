@@ -32,6 +32,23 @@ const LAYOUT_OPTIONS = {
   'elk.separateConnectedComponents': 'true',
 };
 
+// Deterministic PRNG (mulberry32) so a given seed always yields the same layout.
+function seededShuffle(items, seed) {
+  let a = seed >>> 0;
+  const rand = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 const portId = (table, column, side) => `${table}\u0000${column}\u0000${side}`;
 
 /**
@@ -45,7 +62,13 @@ const portId = (table, column, side) => `${table}\u0000${column}\u0000${side}`;
  * table positions the route was computed for, so a route can be dropped
  * once either table is dragged.
  */
-export async function layoutTables(tables, relationships, spacing = 1) {
+export async function layoutTables(tables, relationships, spacing = 1, randomSeed) {
+  // ELK's layered algorithm honours input order, so a seed alone barely
+  // changes the result; shuffling the model order gives a real variation.
+  if (randomSeed != null) {
+    tables = seededShuffle(tables, randomSeed);
+    relationships = seededShuffle(relationships, randomSeed ^ 0x9e3779b9);
+  }
   const byName = new Map(tables.map((t) => [t.name, t]));
   const rels = relationships.filter((r) => byName.has(r.source) && byName.has(r.target) && r.source !== r.target);
 
@@ -78,6 +101,11 @@ export async function layoutTables(tables, relationships, spacing = 1) {
     layoutOptions: {
       ...LAYOUT_OPTIONS,
       ...Object.fromEntries(Object.entries(SPACINGS).map(([k, v]) => [k, String(Math.round(v * spacing))])),
+      ...(randomSeed == null ? {} : {
+        'elk.randomSeed': String(randomSeed),
+        'elk.layered.crossingMinimization.semiInteractive': 'false',
+        'elk.layered.thoroughness': '10',
+      }),
     },
     children: tables.map((t) => ({
       id: t.name,

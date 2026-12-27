@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
    table node and edge subscribes with a selector, so a flash or hover
    only re-renders the components whose answer actually changed instead
    of every table on the canvas. */
-let state = { flash: null, hovered: null }; // flash: { table, column } | null
+let state = { flash: null, hovered: null, hoveredRow: null }; // hoveredRow: 'table\u0000column', shared by canvas and tables list // flash: { table, column } | null
 const listeners = new Set();
 
 function set(patch) {
@@ -22,6 +22,12 @@ export function flashTable(table, column = null) {
 
 export function setHoveredTable(table) {
   if (state.hovered !== table) set({ hovered: table });
+}
+
+export const rowKey = (table, column) => `${table}\u0000${column}`;
+export function setHoveredRow(table, column) {
+  const key = table == null ? null : rowKey(table, column);
+  if (state.hoveredRow !== key) set({ hoveredRow: key });
 }
 
 const subscribe = (l) => { listeners.add(l); return () => listeners.delete(l); };

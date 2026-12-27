@@ -1,6 +1,6 @@
 import { memo, useContext } from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { useHighlight } from './highlightStore.js';
+import { useHighlight, setHoveredRow } from './highlightStore.js';
 import { ErdActions } from './ErdActions.js';
 import { displayName } from './previewFont.js';
 
@@ -12,6 +12,8 @@ function TableNode({ data, selected }) {
   const actions = useContext(ErdActions);
   // Some other, unconnected table is hovered (only shown in the Ctrl preview).
   const unrelated = useHighlight((s) => !!s.hovered && s.hovered !== table.name && !neighbors.has(s.hovered));
+  // Column hovered here or in the tables list.
+  const hoveredCol = useHighlight((s) => (s.hoveredRow?.startsWith(`${table.name}\u0000`) ? s.hoveredRow.slice(table.name.length + 1) : null));
   const flash = useHighlight((s) => (s.flash?.table === table.name ? s.flash.column ?? '' : null));
 
   // Build table className with diff status
@@ -52,6 +54,7 @@ function TableNode({ data, selected }) {
         const rowClassName = [
           'erd-row',
           flash === col.name ? 'flash' : '',
+          hoveredCol === col.name ? 'linked-hover' : '',
           fkLink ? 'fk-link' : '',
           pkLink ? 'pk-link' : '',
           colDiffStatus ? `diff-${colDiffStatus}` : '',
@@ -69,6 +72,8 @@ function TableNode({ data, selected }) {
             key={col.name}
             className={rowClassName}
             onClick={onActivate}
+            onMouseEnter={() => setHoveredRow(table.name, col.name)}
+            onMouseLeave={() => setHoveredRow(null)}
             onKeyDown={onActivate && ((e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate(e); } })}
             tabIndex={onActivate ? 0 : undefined}
             role={onActivate ? 'button' : undefined}

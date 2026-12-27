@@ -15,6 +15,7 @@ import { ConnectionMenu, GroupMenu, ReferencesMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
 import { flashTable, setHoveredTable } from './highlightStore.js';
 import { layoutTables } from './layout.js';
+import TableListPanel from './TableListPanel.jsx';
 import { computeGroups, edgeId, normalizeSchema, parseMermaidSchema, tableSize, toMysqlDDL } from './model.js';
 import { sampleSchema } from './sampleSchema.js';
 import { api, clearSavedConnection, readSavedConnection, saveConnection } from './connection.js';
@@ -114,6 +115,9 @@ export default function App() {
   const [migrationHistory, setMigrationHistory] = useState([]);
   const [currentMigrationIndex, setCurrentMigrationIndex] = useState(-1);
   const [showMigrationPanel, setShowMigrationPanel] = useState(false);
+  const [showTableList, setShowTableList] = useState(false);
+  // Table clicked on the diagram; the list panel expands and reveals it. `n` re-triggers repeat clicks.
+  const [listFocus, setListFocus] = useState(null);
   const [diffResult, setDiffResult] = useState(null); // includes { from, to } indices
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [migrationError, setMigrationError] = useState(null);
@@ -225,15 +229,20 @@ export default function App() {
     setDiffResult(diff);
   }), [migrationTask, migrationHistory, showSchema]);
 
-  const relayout = useCallback(async (nextSpacing = spacingRef.current) => {
+  const relayout = useCallback(async (nextSpacing = spacingRef.current, randomSeed) => {
     const visible = schema.tables.filter((t) => !hiddenTables.has(t.name));
-    const { positions, routes: nextRoutes } = await layoutTables(visible, schema.relationships, nextSpacing);
+    const { positions, routes: nextRoutes } = await layoutTables(visible, schema.relationships, nextSpacing, randomSeed);
     clearPositions(source);
     writeRoutes(source, nextRoutes);
     setRoutes(nextRoutes);
     setNodes((ns) => ns.map((n) => (positions[n.id] ? { ...n, position: positions[n.id] } : n)));
     requestAnimationFrame(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 }));
   }, [schema, hiddenTables, source, setNodes, fitView]);
+
+  const randomizeLayout = () => {
+    const randomSeed = Math.floor(Math.random() * 2_147_483_646) + 1;
+    relayout(spacingRef.current, randomSeed);
+  };
 
   const changeSpacing = (dir) => {
     const i = SPACING_STEPS.indexOf(spacing) + dir;
@@ -491,6 +500,7 @@ export default function App() {
             edgesFocusable={false}
             onlyRenderVisibleElements={schema.tables.length > VIRTUALIZE_THRESHOLD}
             onNodeDragStop={() => writePositions(sourceRef.current, getNodes())}
+            onNodeClick={(_, n) => setListFocus((f) => ({ name: n.id, n: (f?.n || 0) + 1 }))}
             onNodeMouseEnter={(_, n) => setHoveredTable(n.id)}
             onNodeMouseLeave={() => setHoveredTable(null)}
             onPaneClick={() => setRefsMenu(null)}
@@ -505,6 +515,38 @@ export default function App() {
           </ReactFlow>
         </ErdActions.Provider>
         <HoverLabel stats={tableStats} />
+        {/* Side panels live inside the rounded canvas. */}
+        {showTableList && (
+          <TableListPanel
+            tables={schema.tables}
+            focus={listFocus}
+            onGoToTable={actions.goToTable}
+            onClose={() => setShowTableList(false)}
+          />
+        )}
+        <MigrationPanel
+          isOpen={showMigrationPanel}
+          database={['db', 'migration', 'diff'].includes(source.kind) ? openDatabaseName() : ''}
+          migrations={migrationHistory}
+          migrationDir={migrationDir}
+          currentIndex={currentMigrationIndex}
+          diffPair={diffResult}
+          busy={migrationBusy}
+          error={migrationError}
+          onGenerate={generateMigrations}
+          onLoad={loadMigration}
+          onCompare={compareMigrations}
+          onShowLive={source.kind === 'migration' || source.kind === 'diff' ? () => { setDiffResult(null); setCurrentMigrationIndex(-1); loadDatabase(openDatabaseName()); } : null}
+          onClose={closeMigrationPanel}
+        />
+        <DiffView
+          diffResult={diffResult}
+          fromMigration={diffResult?.fromLabel}
+          toMigration={diffResult?.toLabel}
+          onNavigateToTable={actions.goToTable}
+          onClose={exitDiffMode}
+          isOpen={!!diffResult}
+        />
         {source.kind === 'sample' && (
           <div id="placeholder-banner">Sample data — not a real schema. Pick a database below to load your actual tables.</div>
         )}
@@ -520,6 +562,7 @@ export default function App() {
         groupsActive={hiddenGroups.size > 0}
         onToggleGroupMenu={(rect) => setGroupMenuAnchor((a) => (a ? null : rect))}
         onRelayout={() => relayout()}
+        onRandomizeLayout={randomizeLayout}
         spacing={spacing}
         spacingSteps={SPACING_STEPS}
         onSpacing={changeSpacing}
@@ -539,10 +582,9 @@ export default function App() {
         // Migration props
         showMigrationPanel={showMigrationPanel}
         onToggleMigrationPanel={toggleMigrationPanel}
+        showTableList={showTableList}
+        onToggleTableList={() => setShowTableList((v) => !v)}
       />
-      <div id="hint">
-        drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit
-      </div>
 
       {connMenuAnchor && connection && (
         <ConnectionMenu
@@ -576,29 +618,6 @@ export default function App() {
           onClose={() => setRefsMenu(null)}
         />
       )}
-      <MigrationPanel
-        isOpen={showMigrationPanel}
-        database={['db', 'migration', 'diff'].includes(source.kind) ? openDatabaseName() : ''}
-        migrations={migrationHistory}
-        migrationDir={migrationDir}
-        currentIndex={currentMigrationIndex}
-        diffPair={diffResult}
-        busy={migrationBusy}
-        error={migrationError}
-        onGenerate={generateMigrations}
-        onLoad={loadMigration}
-        onCompare={compareMigrations}
-        onShowLive={source.kind === 'migration' || source.kind === 'diff' ? () => { setDiffResult(null); setCurrentMigrationIndex(-1); loadDatabase(openDatabaseName()); } : null}
-        onClose={closeMigrationPanel}
-      />
-      <DiffView
-        diffResult={diffResult}
-        fromMigration={diffResult?.fromLabel}
-        toMigration={diffResult?.toLabel}
-        onNavigateToTable={actions.goToTable}
-        onClose={exitDiffMode}
-        isOpen={!!diffResult}
-      />
       {loading && (
         <div id="loading-overlay">
           <div className="loading-card">
