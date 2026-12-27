@@ -2,14 +2,27 @@
 # desktop/) for Linux, Windows and macOS. Each platform builds on its own
 # native runner.
 #
-# Run it from the Actions tab ("Run workflow"), or push a tag like v2.0.0
-# to also attach the installers to a GitHub release.
+# Every push to master publishes a GitHub release (tagged
+# v<package.json version>-build.<run number>); a pushed v* tag publishes
+# that tag. "Run workflow" in the Actions tab only builds.
+#
+# Code signing uses these repository secrets; a platform whose secrets are
+# missing is built unsigned:
+#   macOS   APPLE_CERTIFICATE (base64 .p12, Developer ID Application),
+#           APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#           and for notarization APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID
+#   Windows WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
 name: Desktop apps
 
 on:
   workflow_dispatch:
   push:
+    branches: [master]
     tags: ['v*']
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -24,6 +37,9 @@ jobs:
           - os: windows-latest
           - os: macos-latest
     runs-on: ${{ matrix.os }}
+    env:
+      # Job-level so a step's `if` can check it is set.
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,11 +62,38 @@ jobs:
 
       - run: npm ci
 
+      - name: Import the Windows signing certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } } | ConvertTo-Json -Compress -Depth 5
+          "TAURI_SIGN_CONFIG=$config" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build the desktop app
+        shell: bash
         env:
           DATABASE_URL: ''
           PGPASSWORD: ''
-        run: npm run desktop
+          # macOS: tauri imports the certificate, signs and notarizes when these are set.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Empty values make tauri try (and fail) to sign: drop them.
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          if [ -n "$TAURI_SIGN_CONFIG" ]; then npm run desktop -- --config "$TAURI_SIGN_CONFIG"; else npm run desktop; fi
 
       - name: Collect installers
         shell: bash
@@ -65,11 +108,30 @@ jobs:
             *.exe
           if-no-files-found: error
 
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          files: |
-            *.deb
-            *.dmg
-            *.exe
+          path: installers
+          merge-multiple: true
+
+      - name: Pick the release tag
+        id: tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=v$(node -p 'require("./package.json").version')-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: installers/*
