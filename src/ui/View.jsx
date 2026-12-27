@@ -11,7 +11,10 @@ export default function View({
     <section className={`ui-view${className ? ` ${className}` : ''}`} {...props}>
       {title && (
         <header className="ui-view-header">
-          <h2 title={title}>{title}</h2>
+          {/* Clicking the title collapses the view. */}
+          <h2>{onClose
+            ? <button type="button" className="ui-view-title" title={`${title}: click to collapse`} onClick={onClose}>{title}</button>
+            : <span title={title}>{title}</span>}</h2>
           {subtitle && <span className="ui-view-subtitle">{subtitle}</span>}
           <div className="ui-view-actions">
             {actions}

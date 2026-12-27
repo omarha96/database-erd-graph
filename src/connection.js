@@ -138,6 +138,8 @@ export function explainFailure(err, { server, user, password, database }) {
   return { text: message };
 }
 
+export const isAbort = (err) => err?.name === 'AbortError';
+
 export async function api(path, body, signal) {
   let res;
   try {
@@ -147,7 +149,8 @@ export async function api(path, body, signal) {
       body: JSON.stringify(body),
       signal,
     });
-  } catch {
+  } catch (err) {
+    if (err.name === 'AbortError') throw err; // stopped on purpose
     throw new Error("Can't reach the app server.");
   }
   const json = await res.json().catch(() => ({}));

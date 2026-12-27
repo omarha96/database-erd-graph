@@ -3,13 +3,46 @@
   "productName": "ERD Viewer",
   "mainBinaryName": "erd-viewer",
   "identifier": "com.erdviewer.app",
-  "build": { "frontendDist": "../../dist" },
-  "app": { "windows": [], "security": { "csp": null } },
+  "build": {
+    "frontendDist": "../control"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ERD Viewer",
+        "url": "index.html",
+        "width": 400,
+        "height": 300,
+        "resizable": false,
+        "maximizable": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
   "bundle": {
     "active": true,
-    "targets": ["deb", "nsis", "dmg"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["binaries/erd-server"],
-    "resources": { "../../dist/": "dist/" }
+    "targets": [
+      "deb",
+      "nsis",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/erd-server"
+    ],
+    "resources": {
+      "../../dist/": "dist/"
+    }
   }
 }

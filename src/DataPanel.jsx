@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, IconButton, View, ViewBody, ViewMessage } from './ui/index.js';
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -6,19 +6,71 @@ const SEARCH_DELAY_MS = 300;
 const NUMERIC = /^(smallint|integer|bigint|numeric|real|double precision|money)/;
 const fmt = (n) => n.toLocaleString();
 
+const COLLAPSED = 44; // px: a collapsed column shows only an ellipsis
+const MIN_WIDTH = 36;
+const MAX_WIDTH = 1200;
+const sized = (w) => (w ? { width: w, minWidth: w, maxWidth: w } : undefined);
+
+/* The drag handle on a header's right edge: drag to resize the column,
+   double-click to collapse it, or to restore a collapsed one. */
+function ResizeHandle({ name, onResize }) {
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const th = e.currentTarget.parentElement;
+    const start = th.offsetWidth;
+    const from = e.clientX;
+    let frame = 0;
+    let width = null;
+    const apply = () => { frame = 0; if (width !== null) onResize(name, width); };
+    const move = (ev) => {
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, start + ev.clientX - from));
+      if (!frame) frame = requestAnimationFrame(apply); // at most one update per frame
+    };
+    const up = () => {
+      cancelAnimationFrame(frame);
+      apply(); // the final width, even if no frame ran yet
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <span
+      className="col-resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Resize column ${name}`}
+      title="Drag to resize · double-click to collapse or restore"
+      onPointerDown={onPointerDown}
+      onDoubleClick={(e) => { e.stopPropagation(); onResize(name, 'toggle'); }}
+    />
+  );
+}
+
 /* Memoized so typing in the search box doesn't re-render every cell. */
-const Grid = memo(function Grid({ result }) {
+const Grid = memo(function Grid({ result, widths, onResize }) {
   const { columns, rows, page, pageSize } = result;
+  const styles = columns.map((c) => sized(widths[c.name]));
   return (
     <table className="data-grid">
       <thead>
         <tr>
           <th className="row-number" scope="col"><span className="sr-only">Row</span></th>
-          {columns.map((c) => (
-            <th key={c.name} scope="col" className={NUMERIC.test(c.type) ? 'numeric' : undefined}>
+          {columns.map((c, j) => (
+            <th
+              key={c.name}
+              scope="col"
+              className={[NUMERIC.test(c.type) && 'numeric', widths[c.name] === COLLAPSED && 'collapsed'].filter(Boolean).join(' ') || undefined}
+              style={styles[j]}
+              title={c.name}
+            >
               {c.name}
               {c.pk && <span className="key pk">PK</span>}
               <span className="erd-col-type">{c.type}</span>
+              <ResizeHandle name={c.name} onResize={onResize} />
             </th>
           ))}
         </tr>
@@ -31,6 +83,7 @@ const Grid = memo(function Grid({ result }) {
               <td
                 key={columns[j].name}
                 className={value === null ? 'null' : NUMERIC.test(columns[j].type) ? 'numeric' : undefined}
+                style={styles[j]}
                 title={value ?? undefined}
               >
                 {value ?? 'NULL'}
@@ -56,6 +109,15 @@ function DataPanel({ table, fetchRows: fetcher, snapshot, onClose }) {
   const [result, setResult] = useState(null); // kept on screen while the next page loads
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(!!fetchRows);
+  // Column widths the user set, px by column name; kept while paging.
+  const [widths, setWidths] = useState({});
+  const resizeColumn = useCallback((name, width) => setWidths((w) => {
+    const next = { ...w };
+    if (width === 'toggle') {
+      if (w[name] === COLLAPSED) delete next[name]; else next[name] = COLLAPSED;
+    } else next[name] = width;
+    return next;
+  }), []);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -170,7 +232,7 @@ function DataPanel({ table, fetchRows: fetcher, snapshot, onClose }) {
           </ViewMessage>
         )}
         {!error && loading && !result && <ViewMessage><div className="loading-spinner" aria-hidden="true" />Loading records…</ViewMessage>}
-        {!error && result && <Grid result={result} />}
+        {!error && result && <Grid result={result} widths={widths} onResize={resizeColumn} />}
         {!error && result?.rows.length === 0 && (
           <ViewMessage>{query.search ? `No records match “${query.search}”.` : page > 0 ? 'No more records.' : 'This table is empty.'}</ViewMessage>
         )}

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERD Viewer</title>
+<!-- The desktop app's control window: the server's state, its address,
+     and buttons to open it in the browser and to start or stop it.
+     Talks to main.rs through Tauri commands. -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #F8FAFC; --surface: #FFFFFF; --text: #0F172A; --muted: #64748B; --border: #E2E8F0;
+    --accent: #5146B8; --accent-text: #FFFFFF; --ok: #16A34A; --off: #94A3B8; --err: #DC2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0F172A; --surface: #1E293B; --text: #F1F5F9; --muted: #94A3B8; --border: #334155; --accent: #8B83F0; --accent-text: #0F172A; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; gap: 16px; padding: 20px; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; }
+  header { display: flex; align-items: center; gap: 12px; }
+  header img { width: 40px; height: 40px; }
+  h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .state { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .running .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+  .address { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .address code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; user-select: text; }
+  .address.off code { color: var(--muted); }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  button { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { flex: 1; border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+  button.small { height: 24px; padding: 0 8px; font-size: 12px; font-weight: 500; }
+  .error { margin: 0; color: var(--err); }
+  .hint { margin: 0; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <img src="icon.svg" alt="">
+    <div>
+      <h1>ERD Viewer</h1>
+      <div class="state" id="state"><span class="dot"></span><span id="state-text">Starting…</span></div>
+    </div>
+  </header>
+
+  <div class="address off" id="address">
+    <code id="url">Not running</code>
+    <button type="button" class="small" id="copy" disabled>Copy</button>
+  </div>
+  <p class="error" id="error" hidden></p>
+  <p class="hint">The diagram opens in your browser. Closing this window stops the server.</p>
+
+  <div class="actions">
+    <button type="button" class="primary" id="open" disabled>Open in browser</button>
+    <button type="button" id="toggle" disabled>Stop</button>
+  </div>
+
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  let current = null;
+  let busy = false;
+
+  function show(status) {
+    current = status;
+    $('state').classList.toggle('running', status.running);
+    $('state-text').textContent = busy ? 'Working…' : status.running ? 'Running' : 'Stopped';
+    $('address').classList.toggle('off', !status.running);
+    $('url').textContent = status.url || 'Not running';
+    $('error').hidden = !status.error;
+    $('error').textContent = status.error || '';
+    $('open').disabled = busy || !status.running;
+    $('copy').disabled = !status.running;
+    $('toggle').disabled = busy;
+    $('toggle').textContent = status.running ? 'Stop' : 'Start';
+  }
+
+  async function act(command) {
+    busy = true;
+    if (current) show(current);
+    try { show(await invoke(command)); } finally { busy = false; show(current); }
+  }
+
+  $('toggle').onclick = () => act(current?.running ? 'stop' : 'start');
+  $('open').onclick = () => invoke('open_in_browser').catch((e) => show({ ...current, error: String(e) }));
+  $('copy').onclick = async () => {
+    await navigator.clipboard.writeText(current.url).catch(() => {});
+    $('copy').textContent = 'Copied';
+    setTimeout(() => { $('copy').textContent = 'Copy'; }, 1200);
+  };
+
+  // Also notices a server that stopped on its own.
+  const poll = () => { if (!busy) invoke('status').then(show).catch(() => {}); };
+  poll();
+  setInterval(poll, 1500);
+</script>
+</body>
+</html>

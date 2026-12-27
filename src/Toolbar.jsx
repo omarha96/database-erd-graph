@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { useStore } from '@xyflow/react';
 import { Icon, Toolbar, ToolbarButton, ToolbarGroup, ToolbarLine, ToolbarValue } from './ui/index.js';
 
 export default function AppToolbar({
@@ -6,12 +7,13 @@ export default function AppToolbar({
   dataOpen, onToggleData,
   groupsActive, onToggleGroupMenu, onRelayout, onRandomizeLayout,
   spacing, spacingSteps, onSpacing,
-  zoom, onZoomIn, onZoomOut, onFit,
+  onZoomIn, onZoomOut, onFit,
   mode, onToggleTheme,
   onExportJson, onExportSql, onExportPng, onExportPdf, exporting, onImport,
   disabled,
   showMigrationPanel, onToggleMigrationPanel,
   showTableList, onToggleTableList,
+  showLogs, onToggleLogs,
 }) {
   const fileInput = useRef(null);
   const themeTitle = mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
@@ -35,6 +37,17 @@ export default function AppToolbar({
             <Icon><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></Icon>
             <span>{sourceName}</span>
           </button>
+        </ToolbarGroup>
+
+        <ToolbarGroup label="Views">
+          <ToolbarButton
+            active={showTableList}
+            label="Tables list"
+            aria-pressed={showTableList}
+            tooltip="Tables list: browse tables and expand their fields"
+            onClick={onToggleTableList}
+            icon="M4 6h16M4 12h16M4 18h16"
+          />
           <ToolbarButton
             active={dataOpen}
             label={dataOpen ? 'Hide records' : 'Show records'}
@@ -47,14 +60,6 @@ export default function AppToolbar({
             <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M3 15h18M9 10v10" />
           </ToolbarButton>
           <ToolbarButton
-            active={showTableList}
-            label="Tables list"
-            aria-pressed={showTableList}
-            tooltip="Tables list: browse tables and expand their fields"
-            onClick={onToggleTableList}
-            icon="M4 6h16M4 12h16M4 18h16"
-          />
-          <ToolbarButton
             active={showMigrationPanel}
             label="Migrations"
             aria-expanded={showMigrationPanel}
@@ -62,6 +67,15 @@ export default function AppToolbar({
             tooltip="Migrations: generate, browse and compare the schema history (M)"
             onClick={onToggleMigrationPanel}
             icon="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9"
+          />
+          <ToolbarButton
+            active={showLogs}
+            label="Logs"
+            aria-expanded={showLogs}
+            aria-controls="logs-pane"
+            tooltip="Logs: queries, requests and audit events, for debugging"
+            onClick={onToggleLogs}
+            icon="M4 5h16M4 10h10M4 15h16M4 20h8"
           />
         </ToolbarGroup>
 
@@ -104,7 +118,7 @@ export default function AppToolbar({
       <ToolbarLine>
         <ToolbarGroup label="Zoom">
           <ToolbarButton label="Zoom out" tooltip="Zoom out" onClick={onZoomOut} disabled={disabled} icon="M6 12h12" />
-          <ToolbarValue>{Math.round(zoom * 100)}%</ToolbarValue>
+          <ZoomValue />
           <ToolbarButton label="Zoom in" tooltip="Zoom in" onClick={onZoomIn} disabled={disabled} icon="M12 6v12M6 12h12" />
           <ToolbarButton label="Fit and center" tooltip="Fit and center" onClick={onFit} disabled={disabled} icon="M4 10V6a2 2 0 0 1 2-2h4M4 14v4a2 2 0 0 0 2 2h4M20 10V6a2 2 0 0 0-2-2h-4M20 14v4a2 2 0 0 1-2 2h-4" />
         </ToolbarGroup>
@@ -140,4 +154,10 @@ export default function AppToolbar({
       </ToolbarLine>
     </Toolbar>
   );
+}
+
+/* Subscribes to the zoom on its own, so a zoom frame re-renders only this. */
+function ZoomValue() {
+  const zoom = useStore((s) => s.transform[2]);
+  return <ToolbarValue>{Math.round(zoom * 100)}%</ToolbarValue>;
 }

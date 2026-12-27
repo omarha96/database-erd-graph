@@ -102,6 +102,15 @@ button { color: var(--text); font: inherit; }
 .ui-view-footer { border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
 .ui-view-header h2, .ui-view-subtitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-view-header h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.ui-view-title { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ui-view-title:hover { color: var(--accent); }
+
+/* Thin scrollbars everywhere. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-thumb { border-radius: 4px; background: color-mix(in srgb, var(--text) 28%, transparent); }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 45%, transparent); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 /* Only gets the room the title leaves. */
 .ui-view-subtitle { flex: 1 1 0; color: var(--text-muted); font-size: 12px; }
 .ui-view-actions { flex: 0 0 auto; margin-left: auto; display: flex; align-items: center; gap: 4px; }

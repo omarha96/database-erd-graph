@@ -735,6 +735,7 @@ dependencies = [
 name = "erd-viewer"
 version = "0.0.2"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-build",
 ]

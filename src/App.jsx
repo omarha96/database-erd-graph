@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background, BackgroundVariant, MiniMap, ReactFlow,
-  useNodesState, useReactFlow, useStore, ViewportPortal,
+  useNodesState, useReactFlow, ViewportPortal,
 } from '@xyflow/react';
 import TableNode from './TableNode.jsx';
 import RelationEdge from './RelationEdge.jsx';
@@ -11,7 +11,7 @@ import { exportViewPng } from './capture.js';
 import { exportDiagramVectorPdf } from './pdfExport.js';
 import { maxFittingFontSize, previewFontReady, previewFontSize } from './previewFont.js';
 import DataPanel from './DataPanel.jsx';
-import { PANE_ANIMATION_MS, useColorMode, useCompact, View, Workspace } from './ui/index.js';
+import { Button, PANE_ANIMATION_MS, useColorMode, useCompact, View, Workspace } from './ui/index.js';
 import theme from './theme.config.js';
 import Toolbar from './Toolbar.jsx';
 import ConnectionPanel from './ConnectionPanel.jsx';
@@ -20,10 +20,11 @@ import { ErdActions } from './ErdActions.js';
 import { flashTable, setHoveredTable } from './highlightStore.js';
 import { layoutTables } from './layout.js';
 import TableListPanel from './TableListPanel.jsx';
+import LogsPanel from './LogsPanel.jsx';
 import { computeGroups, edgeId, normalizeSchema, parseMermaidSchema, tableSize, toMysqlDDL } from './model.js';
 import { sampleSchema } from './sampleSchema.js';
 import {
-  api, cleanSavedConnections, explainFailure, readSavedConnection, recallPassword, rememberPassword, saveConnection, serverKey,
+  api, isAbort, cleanSavedConnections, explainFailure, readSavedConnection, recallPassword, rememberPassword, saveConnection, serverKey,
 } from './connection.js';
 import MigrationPanel from './MigrationPanel.jsx';
 import DiffView from './DiffView.jsx';
@@ -110,6 +111,25 @@ export default function App() {
   const [schema, setSchema] = useState(() => normalizeSchema(sampleSchema));
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [loading, setLoading] = useState(null); // message while a schema loads
+  const loadingAbort = useRef(null); // stops the task behind the loading overlay
+  /* Runs task(signal) behind the loading overlay, whose Stop button aborts
+     it; the server then cancels its queries. Resolves to undefined when stopped. */
+  const withLoading = useCallback(async (message, task) => {
+    loadingAbort.current?.abort();
+    const controller = new AbortController();
+    loadingAbort.current = controller;
+    setLoading(message);
+    try {
+      return await task(controller.signal);
+    } finally {
+      if (loadingAbort.current === controller) { loadingAbort.current = null; setLoading(null); }
+    }
+  }, []);
+  const stopLoading = useCallback(() => {
+    loadingAbort.current?.abort();
+    loadingAbort.current = null;
+    setLoading(null);
+  }, []);
   const [databases, setDatabases] = useState([]);
   const [hiddenGroups, setHiddenGroups] = useState(() => new Set());
   const [groupMenuAnchor, setGroupMenuAnchor] = useState(null);
@@ -124,6 +144,7 @@ export default function App() {
   const [migrationHistory, setMigrationHistory] = useState([]);
   const [currentMigrationIndex, setCurrentMigrationIndex] = useState(-1);
   const [showMigrationPanel, setShowMigrationPanel] = useState(false);
+  const [showLogs, setShowLogs] = useState(false);
   const [showTableList, setShowTableList] = useState(false);
   // Table clicked on the diagram; the list panel expands and reveals it. `n` re-triggers repeat clicks.
   const [listFocus, setListFocus] = useState(null);
@@ -221,11 +242,15 @@ export default function App() {
   const exitDiffMode = useCallback(() => setDiffResult(null), []);
 
   // Runs a backend call with the panel's busy/error state.
-  const migrationTask = useCallback(async (task) => {
+  const migrationTask = useCallback(async (message, task) => {
     setMigrationBusy(true);
     setMigrationError(null);
-    try { await task(); } catch (err) { setMigrationError(err.message); } finally { setMigrationBusy(false); }
-  }, []);
+    try {
+      await withLoading(message, task);
+    } catch (err) {
+      if (!isAbort(err)) setMigrationError(err.message);
+    } finally { setMigrationBusy(false); }
+  }, [withLoading]);
 
   // `history` is passed explicitly right after generating, before state has updated.
   const loadMigration = useCallback(async (index, history = migrationHistory) => {
@@ -235,9 +260,9 @@ export default function App() {
     setCurrentMigrationIndex(index);
   }, [migrationHistory, showSchema]);
 
-  const generateMigrations = useCallback(() => migrationTask(async () => {
+  const generateMigrations = useCallback(() => migrationTask('Generating the migration history…', async (signal) => {
     const request = { connection: connectionRef.current, database: openDatabaseName() };
-    const history = await api('/api/migrations', request);
+    const history = await api('/api/migrations', request, signal);
     if (!history.migrations.length) throw new Error('No migrations found in the migration table.');
     migrationRequestRef.current = request;
     setMigrationHistory(history.migrations);
@@ -246,10 +271,10 @@ export default function App() {
   }), [migrationTask, loadMigration]);
 
   // fromIdx -1 means "an empty database", i.e. everything the first migration created.
-  const compareMigrations = useCallback((fromIdx, toIdx) => migrationTask(async () => {
+  const compareMigrations = useCallback((fromIdx, toIdx) => migrationTask('Comparing migrations…', async (signal) => {
     const from = migrationHistory[fromIdx];
     const to = migrationHistory[toIdx];
-    const result = await api('/api/migrations/diff', { ...migrationRequestRef.current, from: from?.id, to: to.id });
+    const result = await api('/api/migrations/diff', { ...migrationRequestRef.current, from: from?.id, to: to.id }, signal);
     const diff = { ...result, toSchema: to.schema, from: fromIdx, to: toIdx, fromLabel: result.from, toLabel: result.to };
     await showSchema(mergeForDiff(diff), { kind: 'diff', name: `${result.from.id}..${result.to.id}` }, to.positions);
     setCurrentMigrationIndex(toIdx);
@@ -292,22 +317,20 @@ export default function App() {
   const connectionRef = useRef(null); // the same as `connection`, with its password
   const connectAttempt = useRef(null);
 
-  const loadDatabase = useCallback(async (name) => {
-    setLoading(`Loading schema for "${name}"…`);
+  const loadDatabase = useCallback((name) => withLoading(`Loading schema for "${name}"…`, async (signal) => {
     setDbError(null);
     try {
-      const body = await api('/api/schema', { connection: connectionRef.current, database: name });
+      const body = await api('/api/schema', { connection: connectionRef.current, database: name }, signal);
       await showSchema(body, { kind: 'db', name, server: connectionRef.current.server });
       setDbQueryParam(name);
       return true;
     } catch (err) {
+      if (isAbort(err)) return false; // stopped: keep showing what was there
       setDbError({ name, text: err.message });
       setConnOpen(true);
       return false;
-    } finally {
-      setLoading(null);
     }
-  }, [showSchema]);
+  }), [showSchema, withLoading]);
 
   const showSample = useCallback(() => {
     setDbQueryParam('');
@@ -419,7 +442,13 @@ export default function App() {
   // Closing keeps the table (and its page and search) for when it reopens.
   const closeData = useCallback(() => setDataOpen(false), []);
   // Migration snapshots have no records, so clicking a table there opens nothing.
-  const showData = (table) => { if (isSnapshot) return; setDataTable(table); setDataOpen(true); };
+  // Clicking a table shows its records; clicking it again while they show closes them.
+  const showData = (table) => {
+    if (isSnapshot) return;
+    if (dataOpen && dataTable === table) { setDataOpen(false); return; }
+    setDataTable(table);
+    setDataOpen(true);
+  };
   const shownDataTable = dataTable && !hiddenTables.has(dataTable) ? dataTable : null;
   // Opening the panel shrinks the canvas: pan up if it would cover the table.
   useEffect(() => {
@@ -504,9 +533,9 @@ export default function App() {
     const cx = rect.width / 2, cy = rect.height / 2;
     setViewport({ x: cx - ((cx - x) * next) / zoom, y: cy - ((cy - y) * next) / zoom, zoom: next }, { duration: 150 });
   };
-  const zoom = useStore((s) => s.transform[2]);
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  // The zoom level is read when needed, not subscribed to: subscribing
+  // re-rendered the whole app on every zoom frame (only the toolbar's
+  // percentage shows it, see ZoomValue in Toolbar.jsx).
 
   /* ---------- Hold Ctrl: names-only map preview ----------
      Only kicks in after Ctrl has been held on its own for a moment, so
@@ -519,7 +548,7 @@ export default function App() {
   // instead of re-wrapping them every frame (that was the "shaking").
   const fitMax = useMemo(() => (fontReady ? maxFittingFontSize(nodes.filter((n) => !n.hidden)) : 16), [fontReady, schema, hiddenTables]); // eslint-disable-line react-hooks/exhaustive-deps
   const previewFont = useMemo(
-    () => (namesPreview ? previewFontSize(zoomRef.current, fitMax) : null),
+    () => (namesPreview ? previewFontSize(getViewport().zoom, fitMax) : null),
     [namesPreview, fitMax],
   );
   useEffect(() => {
@@ -651,6 +680,16 @@ export default function App() {
       defaultSize: 0.42,
       content: <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} snapshot={isSnapshot} onClose={closeData} />,
     },
+    {
+      id: 'logs-pane',
+      label: 'logs',
+      side: 'bottom',
+      open: showLogs,
+      onOpenChange: setShowLogs,
+      defaultSize: 0.35,
+      minSize: 140,
+      content: <LogsPanel open={showLogs} onClose={() => setShowLogs(false)} />,
+    },
   ];
 
   const canvas = (
@@ -716,7 +755,6 @@ export default function App() {
       spacing={spacing}
       spacingSteps={SPACING_STEPS}
       onSpacing={changeSpacing}
-      zoom={zoom}
       onZoomIn={() => zoomBy(0.15)}
       onZoomOut={() => zoomBy(-0.15)}
       onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
@@ -733,6 +771,8 @@ export default function App() {
       onToggleMigrationPanel={toggleMigrationPanel}
       showTableList={showTableList}
       onToggleTableList={() => setShowTableList((v) => !v)}
+      showLogs={showLogs}
+      onToggleLogs={() => setShowLogs((v) => !v)}
     />
   );
 
@@ -743,7 +783,6 @@ export default function App() {
       main={canvas}
       panes={panes}
       toolbar={toolbar}
-      footer="click a table to see its records · drag tables to arrange · hold Ctrl for a names-only map · scroll to zoom · drag background or arrow keys to pan · click an FK to jump · click a referenced PK for reverse relations · press 0 to fit"
     >
       <h1 className="sr-only">Database ERD viewer</h1>
       {groupMenuAnchor && (
@@ -767,10 +806,12 @@ export default function App() {
         />
       )}
       {loading && (
-        <div id="loading-overlay">
+        <div id="loading-overlay" role="alertdialog" aria-label={loading} onKeyDown={(e) => { if (e.key === 'Escape') stopLoading(); }}>
           <div className="loading-card">
             <div className="loading-spinner" aria-hidden="true" />
             <div className="loading-text">{loading}</div>
+            <Button variant="link" onClick={stopLoading} autoFocus>Stop</Button>
+            <span className="loading-hint">Press Esc to stop · details in the Logs view</span>
           </div>
         </div>
       )}
