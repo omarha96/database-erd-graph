@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 const KEY_STEP = 32;
 // A little longer than the CSS transition: when a pane has settled.
@@ -19,6 +19,7 @@ export default function SplitPane({
 }) {
   const paneRef = useRef(null);
   const drag = useRef(null);
+  const mounted = useRef(false);
   const row = side !== 'bottom';
   const direction = row ? 'row' : 'column';
   const grow = side === 'left' ? 1 : -1; // pointer direction that enlarges the pane
@@ -26,6 +27,23 @@ export default function SplitPane({
   const pointer = (e) => (row ? e.clientX : e.clientY);
   const sizeOf = (el) => (row ? el.offsetWidth : el.offsetHeight);
   const cssSize = (isOpen, fraction) => (isOpen ? `max(${fraction * 100}%, ${minSize}px)` : '0px');
+  // The size the content keeps while the pane animates or is shut.
+  const target = `max(${size * 100}${row ? 'cqw' : 'cqh'}, ${minSize}px)`;
+
+  // Pane state lives in classes, not React state, so opening re-renders
+  // nothing: "settled" once fully open, "shut" once fully closed.
+  useLayoutEffect(() => {
+    const el = paneRef.current;
+    const still = parseFloat(getComputedStyle(el).transitionDuration) === 0;
+    const finish = () => { el.classList.toggle('settled', open); el.classList.toggle('shut', !open); };
+    el.classList.remove('settled', 'shut');
+    if (still || !mounted.current) { mounted.current = true; finish(); return undefined; }
+    const onEnd = (e) => { if (e.target === el && e.propertyName === dimension) finish(); };
+    el.addEventListener('transitionend', onEnd);
+    const timer = setTimeout(finish, PANE_ANIMATION_MS + 100); // transition interrupted or skipped
+    return () => { el.removeEventListener('transitionend', onEnd); clearTimeout(timer); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const clamp = (px) => Math.max(minSize, Math.min(px, sizeOf(paneRef.current) + sizeOf(mainRef.current) - mainMin));
 
   // The DOM is set as well as the state: if the state doesn't change (the
@@ -91,7 +109,7 @@ export default function SplitPane({
     />
   );
   const pane = (
-    <div key="pane" id={id} ref={paneRef} className={`ui-split-pane ${direction}`} style={{ [dimension]: cssSize(open, size) }} inert={!open}>
+    <div key="pane" id={id} ref={paneRef} className={`ui-split-pane ${direction} ${side}`} style={{ [dimension]: cssSize(open, size), '--pane-target': target }} inert={!open}>
       <div className="ui-split-content" style={row ? { minWidth: minSize } : { minHeight: minSize }}>{children}</div>
     </div>
   );

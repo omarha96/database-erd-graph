@@ -12,6 +12,9 @@ button { color: var(--text); font: inherit; }
 .ui-workspace.compact { --separator: var(--separator-compact); }
 .ui-workspace-views { flex: 1 1 auto; min-height: 0; margin-bottom: var(--separator); display: flex; flex-direction: column; }
 .ui-workspace-row { flex: 1 1 0; display: flex; }
+/* Pane parents are size containers: a pane's content is sized against them
+   (cqw/cqh), not against the animating pane. */
+.ui-workspace-views, .ui-workspace-row { container-type: size; }
 .ui-workspace.compact .ui-workspace-row { flex-direction: column; }
 .ui-workspace-main { flex: 1 1 0; min-width: 0; }
 .ui-workspace-footer { flex: 0 0 auto; padding-top: 6px; color: var(--text-muted); font-size: 12px; text-align: center; user-select: none; }
@@ -192,7 +195,17 @@ button { color: var(--text); font: inherit; }
 .ui-split-pane.column { transition: height .22s ease; }
 .ui-split-pane.row { transition: width .22s ease; }
 .ui-split-pane.dragging { transition: none; }
-.ui-split-content { box-sizing: border-box; width: 100%; height: 100%; }
+.ui-split-content { box-sizing: border-box; width: 100%; height: 100%; flex: 0 0 auto; }
+/* While a pane opens, closes or stays shut, its content keeps the size it
+   will have when open and the pane only clips it: no text rewraps per
+   frame. Anchored to the divider, so it slides out from there. */
+.ui-split-pane { display: flex; }
+.ui-split-pane.column { flex-direction: column; }
+.ui-split-pane.left { justify-content: flex-end; }
+.ui-split-pane.row:not(.settled, .dragging) > .ui-split-content { width: var(--pane-target); }
+.ui-split-pane.column:not(.settled, .dragging) > .ui-split-content { height: var(--pane-target); }
+/* Shut and still: skip its rendering work, keep its layout cached. */
+.ui-split-pane.shut > .ui-split-content { content-visibility: hidden; }
 .ui-split-divider {
   flex: 0 0 var(--separator);
   position: relative;
