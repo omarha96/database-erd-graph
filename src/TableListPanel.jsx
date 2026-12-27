@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, View, ViewBody } from './ui/index.js';
 import { useHighlight, setHoveredRow, rowKey } from './highlightStore.js';
 
 /* Side panel listing the schema's tables as expandable lists; each table
@@ -35,20 +36,22 @@ export default function TableListPanel({ tables, focus, onGoToTable, onClose }) 
   });
 
   return (
-    <aside id="table-list-panel" aria-label="Tables">
-      <div className="migration-panel-header">
-        <div>
-          <h2 className="migration-panel-title">Tables</h2>
-          <div className="migration-panel-sub">{filtered.length} of {tables.length}</div>
-        </div>
-        <div className="migration-panel-tools">
-          <button type="button" className="tl-tool" onClick={() => setOpen(new Set(filtered.map((t) => t.name)))}>Expand all</button>
-          <button type="button" className="tl-tool" onClick={() => setOpen(new Set())}>Collapse</button>
-          <button type="button" className="tl-tool" aria-label="Close tables list" onClick={onClose}>✕</button>
-        </div>
-      </div>
+    <View
+      id="table-list-panel"
+      title="Tables"
+      subtitle={`${filtered.length} of ${tables.length}`}
+      actions={<>
+        <Button variant="link" onClick={() => setOpen(new Set(filtered.map((t) => t.name)))}>Expand all</Button>
+        <Button variant="link" onClick={() => setOpen(new Set())}>Collapse</Button>
+      </>}
+      onClose={onClose}
+      closeLabel="Close tables list"
+      aria-label="Tables"
+      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+    >
+      <ViewBody>
       <input
-        className="tl-search"
+        className="tl-search ui-input"
         type="search"
         placeholder="Filter tables or fields…"
         value={query}
@@ -93,6 +96,7 @@ export default function TableListPanel({ tables, focus, onGoToTable, onClose }) 
           );
         })}
       </ul>
-    </aside>
+      </ViewBody>
+    </View>
   );
 }

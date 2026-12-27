@@ -1,4 +1,5 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect } from 'react';
+import { View, ViewBody } from './ui/index.js';
 
 /**
  * DiffView - Unified diff panel showing Git-style diff output
@@ -10,103 +11,43 @@ export default function DiffView({
   toMigration,
   onNavigateToTable,
   onClose,
-  isOpen = false,
 }) {
   const contentRef = useRef(null);
 
-  // Auto-scroll to first change when opened
-  useEffect(() => {
-    if (isOpen && contentRef.current) {
-      const firstChange = contentRef.current.querySelector('.diff-line.added, .diff-line.removed, .diff-line.modified');
-      if (firstChange) {
-        firstChange.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
-  }, [isOpen, diffResult]);
+  // Each comparison starts at the top.
+  useEffect(() => { if (contentRef.current) contentRef.current.scrollTop = 0; }, [diffResult]);
 
-  if (!isOpen || !diffResult) return null;
+  if (!diffResult) return null;
 
   const summary = getDiffSummary(diffResult);
 
+  const counts = [
+    ['added', `+${summary.tablesAdded} tables`, summary.tablesAdded],
+    ['removed', `-${summary.tablesRemoved} tables`, summary.tablesRemoved],
+    ['modified', `~${summary.tablesModified} tables`, summary.tablesModified],
+    ['added', `+${summary.relationshipsAdded} rels`, summary.relationshipsAdded],
+    ['removed', `-${summary.relationshipsRemoved} rels`, summary.relationshipsRemoved],
+  ].filter(([, , count]) => count > 0);
+
   return (
-    <div
-      id="diff-panel"
-      className={isOpen ? 'open' : 'closed'}
-      role="region"
+    <View
+      title="Schema diff"
+      subtitle={`${fromMigration?.name} → ${toMigration?.name}`}
+      actions={counts.map(([kind, text]) => (
+        <span key={text} className="diff-summary-item"><span className={`diff-summary-dot ${kind}`} aria-hidden="true" />{text}</span>
+      ))}
+      onClose={onClose}
+      closeLabel="Close diff"
       aria-label="Schema diff"
     >
-      {/* Header */}
-      <div className="diff-panel-header">
-        <div>
-          <div className="diff-panel-title">
-            Schema Diff: <span style={{ fontWeight: 'normal', color: 'var(--fb-text-sec)' }}>{fromMigration?.id}</span> → <span style={{ fontWeight: 'normal', color: 'var(--fb-text-sec)' }}>{toMigration?.id}</span>
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--fb-text-sec)', marginTop: '2px' }}>
-            {fromMigration?.name} → {toMigration?.name}
-          </div>
-        </div>
-        <div className="diff-panel-summary">
-          {summary.tablesAdded > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot added" aria-hidden="true"></span>
-              +{summary.tablesAdded} tables
-            </span>
-          )}
-          {summary.tablesRemoved > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot removed" aria-hidden="true"></span>
-              -{summary.tablesRemoved} tables
-            </span>
-          )}
-          {summary.tablesModified > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot modified" aria-hidden="true"></span>
-              ~{summary.tablesModified} tables
-            </span>
-          )}
-          {summary.relationshipsAdded > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot added" aria-hidden="true"></span>
-              +{summary.relationshipsAdded} rels
-            </span>
-          )}
-          {summary.relationshipsRemoved > 0 && (
-            <span className="diff-summary-item">
-              <span className="diff-summary-dot removed" aria-hidden="true"></span>
-              -{summary.relationshipsRemoved} rels
-            </span>
-          )}
-        </div>
-        <button
-          onClick={onClose}
-          aria-label="Close diff panel"
-          style={{
-            background: 'none',
-            border: 'none',
-            padding: '4px',
-            cursor: 'pointer',
-            color: 'var(--fb-text-sec)',
-            borderRadius: '6px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      {/* Diff Content */}
-      <div className="diff-panel-content" ref={contentRef} role="log" aria-live="polite">
+      <ViewBody ref={contentRef} className="diff-lines" role="region" aria-label="Changes" tabIndex={0}>
         {renderDiffLines(diffResult, onNavigateToTable).map((line, i) => (
-          <div key={i} className={`diff-line ${line.className}`} onClick={line.onClick}>
+          <div key={i} className={`diff-line ${line.className}${line.onClick ? ' clickable' : ''}`} onClick={line.onClick}>
             {line.prefix}{line.text}
           </div>
         ))}
-      </div>
-    </div>
+      </ViewBody>
+    </View>
   );
 }
 

@@ -115,7 +115,7 @@ export async function exportDiagramVectorPdf(nodes, edges, filename) {
   const dy = PAD - minY;
 
   const colors = {
-    page: cssColor('--fb-surface1', '#F8FAFC'),
+    page: cssColor('--surface-muted', '#F8FAFC'),
     header: cssColor('--erd-header', '#5146B8'),
     headerText: cssColor('--erd-header-text', '#FFFFFF'),
     row: cssColor('--erd-row', '#FFFFFF'),
