@@ -8,8 +8,9 @@
 #
 # Code signing uses these repository secrets; a platform whose secrets are
 # missing is built unsigned:
-#   macOS   APPLE_CERTIFICATE (base64 .p12, Developer ID Application),
-#           APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   macOS   APPLE_SIGNING_IDENTITY "-" signs ad hoc (no certificate). With a
+#           Developer ID: APPLE_CERTIFICATE (base64 .p12),
+#           APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY (its name),
 #           and for notarization APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID
 #   Windows WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
 name: Desktop apps
