@@ -24,16 +24,24 @@ fs.writeFileSync(path.join(work, 'sea-config.json'), JSON.stringify({
   output,
   disableExperimentalSEAWarning: true,
 }));
-execSync(`"${process.execPath}" --build-sea "${path.join(work, 'sea-config.json')}"`, { stdio: 'inherit' });
-// macOS refuses to run the modified Node binary until it is re-signed.
-if (process.platform === 'darwin') execSync(`codesign --sign - --force "${output}"`);
-// Windows: the copy keeps node.exe's signature, which the injection broke;
-// strip it so the bundler can sign the sidecar (Node's SEA docs do the same).
+// The executable is a copy of the Node binary that runs --build-sea. On
+// Windows that binary is signed, and injecting the app breaks the copied
+// signature beyond repair, so the sidecar could never be signed: build from
+// a copy whose signature was removed while it was still intact (as Node's
+// SEA docs advise).
+let node = process.execPath;
 if (process.platform === 'win32') {
   const signtool = findSigntool();
-  if (signtool) execSync(`"${signtool}" remove /s "${output}"`, { stdio: 'inherit' });
-  else console.warn('signtool not found: the sidecar keeps a broken signature and cannot be signed');
+  if (signtool) {
+    node = path.join(work, 'node.exe');
+    fs.copyFileSync(process.execPath, node);
+    // Fails harmlessly if this Node build was never signed.
+    try { execSync(`"${signtool}" remove /s "${node}"`, { stdio: 'inherit' }); } catch { /* unsigned already */ }
+  } else console.warn('signtool not found: the sidecar cannot be code signed');
 }
+execSync(`"${node}" --build-sea "${path.join(work, 'sea-config.json')}"`, { stdio: 'inherit' });
+// macOS refuses to run the modified Node binary until it is re-signed.
+if (process.platform === 'darwin') execSync(`codesign --sign - --force "${output}"`);
 console.log(`Sidecar: ${path.relative(root, output)}`);
 
 function findSigntool() {
