@@ -28,7 +28,10 @@ export default function SplitPane({
   const sizeOf = (el) => (row ? el.offsetWidth : el.offsetHeight);
   const cssSize = (isOpen, fraction) => (isOpen ? `max(${fraction * 100}%, ${minSize}px)` : '0px');
   // The size the content keeps while the pane animates or is shut.
-  const target = `max(${size * 100}${row ? 'cqw' : 'cqh'}, ${minSize}px)`;
+  // Capped at the room the main view leaves, so on a small window the
+  // content shrinks with the pane instead of being clipped.
+  const unit = row ? 'cqw' : 'cqh';
+  const target = `min(max(${size * 100}${unit}, ${minSize}px), 100${unit} - ${mainMin}px)`;
 
   // Pane state lives in classes, not React state, so opening re-renders
   // nothing: "settled" once fully open, "shut" once fully closed.
@@ -110,7 +113,7 @@ export default function SplitPane({
   );
   const pane = (
     <div key="pane" id={id} ref={paneRef} className={`ui-split-pane ${direction} ${side}`} style={{ [dimension]: cssSize(open, size), '--pane-target': target }} inert={!open}>
-      <div className="ui-split-content" style={row ? { minWidth: minSize } : { minHeight: minSize }}>{children}</div>
+      <div className="ui-split-content">{children}</div>
     </div>
   );
   return side === 'left' ? [pane, divider] : [divider, pane];
