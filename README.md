@@ -14,7 +14,11 @@ can rearrange, explore and export.
   highlight its relationships, hold <kbd>Ctrl</kbd> for a names-only overview
   of the whole map.
 - **Browse records**: select a table to see its data in a scrollable, paginated
-  table, with a search across all columns.
+  table, with sortable columns and a search across all of them. Click a foreign
+  key value to open the record it references.
+- **Share a view**: copy a link that opens the same database, layout, zoom,
+  hidden groups, views and records, or a single record. Links never contain the
+  server, user or password: whoever opens one uses their own connection.
 - **Migration history**: replay a database's migrations (TypeORM, or plain
   `.sql` files) in a temporary database, browse the schema after each one and
   compare any two. The user needs the right to create databases.
@@ -112,6 +116,10 @@ Databases panel, next to any you add there.
 | See a table's records | Click the table (or focus it and press <kbd>Enter</kbd>); click the background or press <kbd>Esc</kbd> in the panel to close |
 | Hide or show the records | **Records** button next to the database list |
 | Search the records | The search button in the records panel |
+| Sort the records | Click a column header; click again to reverse |
+| Open a referenced record | Click an underlined foreign key value (linked only when it matches exactly one record); click the filter in the panel's header to see all records again |
+| Share the view | **Share** button; it warns when the viewer or the database is on localhost |
+| Share a record | Hover its row number and click the link icon (tables with a primary key) |
 | Browse the migration history | **Migrations** button or <kbd>M</kbd> |
 | Resize a view | Drag the divider next to it (double-click to reset, drag it shut to close) |
 | Go to a referenced table | Click an underlined foreign-key column |
@@ -179,6 +187,7 @@ reload on <http://localhost:5173>.
 ├── src/
 │   ├── App.jsx          Canvas, loading, navigation, export/import, keyboard
 │   ├── TableNode.jsx    A table on the canvas
+│   ├── share.js         Shareable links to a view or record
 │   ├── DataPanel.jsx    Records of the selected table (search, pagination)
 │   ├── theme.config.js  Colors, separator width, corner radius
 │   ├── ui/              Standard components: View, Toolbar, Button, Icon, SplitPane,
@@ -201,7 +210,7 @@ reload on <http://localhost:5173>.
 | `GET /api/connection` | The default connection settings from `.env` (never the password) |
 | `POST /api/databases` | List the databases on a server |
 | `POST /api/schema` | Introspect one database |
-| `POST /api/rows` | One page of a table's records; also takes `table`, `search`, `page` (from 0) and `pageSize` (up to 200) |
+| `POST /api/rows` | One page of a table's records; also takes `table`, `search`, `match` (`{ column: value }`), `sort` (`{ column, desc }`), `page` (from 0) and `pageSize` (up to 200) |
 | `POST /api/migrations` | Generate the migration history of a database |
 | `POST /api/migrations/diff` | Compare two migrations; also takes `from` and `to` |
 

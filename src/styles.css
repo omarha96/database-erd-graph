@@ -172,6 +172,15 @@
   background: var(--accent-soft);
 }
 .dim { opacity: 0.7; }
+.share-menu { width: 360px; }
+.share-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; font-size: 12px; line-height: 1.45; }
+.share-body p { margin: 0; }
+.share-link { display: flex; gap: 8px; }
+.share-link .ui-input { flex: 1; min-width: 0; }
+.share-link .ui-button { flex: none; }
+.share-hint { color: var(--text-muted); font-size: 11px; }
+.share-warning { padding: 8px 10px; border-radius: var(--radius-control); background: rgba(245, 158, 11, .14); color: #92400E; }
+[data-mode="dark"] .share-warning { color: #FCD34D; }
 
 /* ---------- Loading overlay ---------- */
 #loading-overlay {
@@ -332,7 +341,10 @@ li > .connection-status, .connection-heading ~ .connection-status { margin: 2px 
 /* Collapsed to its button until opened, leaving the room to the table name. */
 .data-search .ui-input { width: 0; padding: 0; border-width: 1px 0; background: var(--surface); opacity: 0; pointer-events: none; transition: width .2s ease, opacity .2s ease, margin .2s ease; }
 .data-search.open .ui-input { width: 260px; margin-right: 4px; padding: 0 10px; border-width: 1px; opacity: 1; pointer-events: auto; }
-.data-body.loading .data-grid { opacity: .5; transition: opacity .15s ease .15s; }
+.data-grid { animation: data-grid-in .22s ease; transition: opacity .15s ease; }
+@keyframes data-grid-in { from { opacity: .3; } }
+.data-body.loading .data-grid { opacity: .5; transition-delay: .15s; }
+@media (prefers-reduced-motion: reduce) { .data-grid { animation: none; transition: none; } }
 /* Separate borders: collapsed ones don't move with sticky cells. */
 .data-grid { border-collapse: separate; border-spacing: 0; min-width: 100%; color: var(--text); }
 .data-grid th, .data-grid td {
@@ -355,6 +367,18 @@ li > .connection-status, .connection-heading ~ .connection-status { margin: 2px 
 .data-grid th { position: sticky; top: 0; z-index: 1; height: 32px; background: var(--surface-muted); border-bottom: 1px solid var(--border); font-weight: 600; }
 .data-grid th .key, .data-grid th .erd-col-type { margin-left: 6px; font-weight: 400; }
 .data-grid th .key { font-weight: 700; }
+.data-grid .col-sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.data-grid .col-sort:hover { color: var(--accent); }
+.data-grid .sort-arrow { margin-left: 4px; color: var(--accent); }
+.data-grid .cell-link { display: block; width: 100%; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; background: none; color: var(--accent); font: inherit; font-variant-numeric: inherit; text-align: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.data-grid :is(.col-sort, .cell-link):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row-share { position: relative; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.row-share svg { position: absolute; top: 50%; right: 0; width: 14px; height: 14px; translate: 0 -50%; color: var(--accent); opacity: 0; }
+:is(.data-grid tbody tr:hover .row-share, .row-share:focus-visible) svg { opacity: 1; }
+:is(.data-grid tbody tr:hover .row-share, .row-share:focus-visible) span { opacity: 0; }
+.row-share:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.data-match { display: flex; align-items: center; gap: 6px; max-width: 280px; height: 24px; padding: 0 8px; border: 1px solid var(--accent); border-radius: var(--radius-control); background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.data-match span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .data-grid td { background: var(--surface); }
 .data-grid tr:nth-child(even) td { background: var(--surface-muted); }
 .data-grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }

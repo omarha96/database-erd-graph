@@ -9,7 +9,7 @@ export default function AppToolbar({
   spacing, spacingSteps, onSpacing,
   onZoomIn, onZoomOut, onFit,
   mode, onToggleTheme,
-  onExportJson, onExportSql, onExportPng, onExportPdf, exporting, onImport,
+  onShare, shareOpen, onExportJson, onExportSql, onExportPng, onExportPdf, exporting, onImport,
   disabled,
   showMigrationPanel, onToggleMigrationPanel,
   showTableList, onToggleTableList,
@@ -132,6 +132,15 @@ export default function AppToolbar({
         </ToolbarGroup>
 
         <ToolbarGroup label="File">
+          <ToolbarButton
+            data-popover-toggle
+            active={shareOpen}
+            label="Share this view"
+            tooltip="Share: a link that opens this exact view"
+            onClick={(e) => onShare(e.currentTarget.getBoundingClientRect())}
+            disabled={disabled}
+            icon="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.6-1.6"
+          />
           <ToolbarButton label="Export diagram" tooltip="Export the diagram (schema + table positions) as JSON" onClick={onExportJson} disabled={disabled} icon="M12 4v11M8 11l4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
           <ToolbarButton label="Export as MySQL script" tooltip="Export as a .sql script importable by MySQL Workbench (Database → Reverse Engineer)" onClick={onExportSql} disabled={disabled}>
             <ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />

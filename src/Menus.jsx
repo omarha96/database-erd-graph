@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from './ui/index.js';
 
 /* Fixed-position popover below (or above, if it would overflow) an
    anchor rect; closes on outside click or Escape. */
@@ -72,6 +73,44 @@ export function ReferencesMenu({ anchor, title, references, onPick, onClose }) {
           <code>{r.source}</code><span className="dim">.{r.sourceColumn}</span>
         </button>
       ))}
+    </Popover>
+  );
+}
+
+/* A link to the current view, or to one record in it, with what to know
+   before sending it. Without a `link`, `note` says why there is none. */
+export function ShareMenu({ anchor, link, record, database, warnings = [], note, onClose }) {
+  const input = useRef(null);
+  const [status, setStatus] = useState('');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setStatus('Copied');
+    } catch { // not available over plain http
+      input.current.select();
+      setStatus(document.execCommand('copy') ? 'Copied' : 'Press Ctrl+C to copy');
+    }
+  };
+  return (
+    <Popover anchor={anchor} className="share-menu" onClose={onClose}>
+      <div className="popover-header"><span>{record ? `Share this ${record.table} record` : 'Share this view'}</span></div>
+      <div className="share-body" role="dialog" aria-label="Share link">
+        {warnings.map((w) => <p key={w} className="share-warning" role="alert">{w}</p>)}
+        {note && <p>{note}</p>}
+        {link && (
+          <>
+            <div className="share-link">
+              <input ref={input} className="ui-input" readOnly value={link} aria-label="Link" onFocus={(e) => e.target.select()} />
+              <Button onClick={copy} autoFocus>{status === 'Copied' ? 'Copied' : warnings.length ? 'Copy anyway' : 'Copy link'}</Button>
+            </div>
+            <p className="share-hint" aria-live="polite">
+              {status && status !== 'Copied' ? status : database
+                ? `Includes the database name “${database}”, table names${record ? ' and this record’s key' : ' and any search or record filter'}. Never the server, user or password.`
+                : 'Opens the sample diagram as you see it.'}
+            </p>
+          </>
+        )}
+      </div>
     </Popover>
   );
 }

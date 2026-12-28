@@ -15,7 +15,7 @@ import { Button, PANE_ANIMATION_MS, useColorMode, useCompact, View, Workspace } 
 import theme from './theme.config.js';
 import Toolbar from './Toolbar.jsx';
 import ConnectionPanel from './ConnectionPanel.jsx';
-import { GroupMenu, ReferencesMenu } from './Menus.jsx';
+import { GroupMenu, ReferencesMenu, ShareMenu } from './Menus.jsx';
 import { ErdActions } from './ErdActions.js';
 import { flashTable, setHoveredTable } from './highlightStore.js';
 import { layoutTables } from './layout.js';
@@ -28,6 +28,7 @@ import {
 } from './connection.js';
 import MigrationPanel from './MigrationPanel.jsx';
 import DiffView from './DiffView.jsx';
+import { buildShareLink, hasSharedView, readSharedView, shareWarnings } from './share.js';
 import { buildDiffLookups, applyDiffClasses, mergeForDiff } from './diff.js';
 
 const nodeTypes = { table: TableNode };
@@ -81,8 +82,9 @@ function download(filename, content, type) {
 // The last database opened (kept in ?db=), still valid while a migration snapshot is shown.
 const openDatabaseName = () => new URLSearchParams(window.location.search).get('db') || '';
 
-function setDbQueryParam(name) {
+function setDbQueryParam(name, keepSharedView) {
   const url = new URL(window.location.href);
+  if (!keepSharedView) url.hash = ''; // applied, or no longer relevant
   if (name) url.searchParams.set('db', name); else url.searchParams.delete('db');
   window.history.replaceState(null, '', url);
 }
@@ -135,6 +137,20 @@ export default function App() {
   const [groupMenuAnchor, setGroupMenuAnchor] = useState(null);
   const [refsMenu, setRefsMenu] = useState(null); // { anchor, table, column }
   const [dataTable, setDataTable] = useState(null); // table whose records are shown
+  // { initial, n }: the search, sort, page or single record the panel starts with,
+  // from a foreign key or a shared link; `n` re-triggers repeats.
+  const [dataLink, setDataLink] = useState(null);
+  const openRecords = useCallback((table, initial) => {
+    setDataTable(table);
+    setDataLink((l) => ({ initial, n: (l?.n || 0) + 1 }));
+  }, []);
+  const dataQueryRef = useRef(null); // what the records panel shows now, for sharing
+  // The view of the link that was opened, until its database (and migration) is shown.
+  const sharedRef = useRef(null);
+  const [awaitedDatabase, setAwaitedDatabase] = useState('');
+  const dropSharedView = useCallback(() => { sharedRef.current = null; setAwaitedDatabase(''); }, []);
+  const pendingCamera = useRef(null); // the shared pan and zoom, until the panes have settled
+  const selectDataTable = useCallback((table) => { setDataTable(table); setDataLink(null); }, []);
   const [dataOpen, setDataOpen] = useState(false);
   const small = useCompact(theme.compactBelow);
   const sourceRef = useRef(source);
@@ -181,14 +197,19 @@ export default function App() {
   );
 
   /* ---------- Loading a schema onto the canvas ---------- */
-  const showSchema = useCallback(async (nextSchema, nextSource, presetPositions) => {
+  // `shared` is a view from a link. Its arrangement is shown but not saved,
+  // so opening a link doesn't replace the user's own.
+  const latestShow = useRef(0);
+  const showSchema = useCallback(async (nextSchema, nextSource, presetPositions, shared) => {
+    const turn = ++latestShow.current;
     const normalized = normalizeSchema(nextSchema);
-    const saved = presetPositions || readPositions(nextSource);
+    const saved = shared?.positions || presetPositions || readPositions(nextSource);
     const missing = normalized.tables.some((t) => !saved[t.name]);
     const layout = missing ? await layoutTables(normalized.tables, normalized.relationships, spacingRef.current) : null;
+    if (turn !== latestShow.current) return; // a newer diagram was shown while this one was laid out
     const auto = layout?.positions || {};
-    const nextRoutes = layout ? layout.routes : presetPositions ? {} : readRoutes(nextSource);
-    if (layout && !presetPositions) writeRoutes(nextSource, nextRoutes);
+    const nextRoutes = shared ? shared.routes : layout ? layout.routes : presetPositions ? {} : readRoutes(nextSource);
+    if (layout && !presetPositions && !shared) writeRoutes(nextSource, nextRoutes);
 
     const referenced = new Map(normalized.tables.map((t) => [t.name, new Set()]));
     const neighbors = new Map(normalized.tables.map((t) => [t.name, new Set()]));
@@ -201,10 +222,19 @@ export default function App() {
     setSchema(normalized);
     setRoutes(nextRoutes);
     setSource(nextSource);
-    setHiddenGroups(new Set());
+    const hidden = new Set(shared?.hidden);
+    setHiddenGroups(new Set(hidden.size ? computeGroups(normalized).filter((g) => hidden.has(g.tables[0])).map((g) => g.id) : []));
     setRefsMenu(null);
-    setDataTable(null);
-    setDataOpen(false);
+    setShareMenu(null);
+    pendingCamera.current = shared?.camera ?? null;
+    const records = shared?.records && neighbors.has(shared.records.table) ? shared.records : null;
+    if (records) openRecords(records.table, records); else selectDataTable(null);
+    setDataOpen(!!shared?.panes.includes('records'));
+    if (shared) {
+      setShowTableList(shared.panes.includes('tables'));
+      setShowLogs(shared.panes.includes('logs'));
+      setShowMigrationPanel(shared.panes.includes('migrations'));
+    }
     if (nextSource.kind !== 'diff') setDiffResult(null);
     if (nextSource.kind !== 'diff' && nextSource.kind !== 'migration') {
       setCurrentMigrationIndex(-1);
@@ -224,17 +254,33 @@ export default function App() {
         position: saved[t.name] || auto[t.name] || { x: 0, y: 0 },
         width,
         height,
+        selected: !!shared?.selected.includes(t.name),
         data: { table: t, width, referencedColumns: referenced.get(t.name), neighbors: neighbors.get(t.name) },
       };
     }));
-    if (presetPositions) writePositions(nextSource, Object.entries(presetPositions).map(([id, position]) => ({ id, position })));
-  }, [setNodes]);
+    if (presetPositions && !shared) writePositions(nextSource, Object.entries(presetPositions).map(([id, position]) => ({ id, position })));
+  }, [setNodes, openRecords, selectDataTable]);
+
+  // Shows the area a link was made for: centered the same, zoomed out if it
+  // wouldn't fit on this screen.
+  const applyCamera = useCallback(({ x, y, zoom, width, height }) => {
+    const { clientWidth, clientHeight } = viewportRef.current;
+    const next = Math.min(3, Math.max(0.05, zoom * Math.min(1, clientWidth / width, clientHeight / height)));
+    setViewport({ x: clientWidth / 2 - x * next, y: clientHeight / 2 - y * next, zoom: next });
+  }, [setViewport]);
 
   // Fit a newly shown schema only once its tables are on the canvas.
   useEffect(() => {
-    const id = requestAnimationFrame(() => fitView({ padding: 0.12, maxZoom: 1.5 }));
-    return () => cancelAnimationFrame(id);
-  }, [schema, fitView]);
+    const id = requestAnimationFrame(() => {
+      if (pendingCamera.current) applyCamera(pendingCamera.current); else fitView({ padding: 0.12, maxZoom: 1.5 });
+    });
+    // Again once opening panes have given the canvas its final size.
+    const settled = setTimeout(() => {
+      if (pendingCamera.current) applyCamera(pendingCamera.current);
+      pendingCamera.current = null;
+    }, PANE_ANIMATION_MS + 60);
+    return () => { cancelAnimationFrame(id); clearTimeout(settled); };
+  }, [schema, fitView, applyCamera]);
 
   /* ---------- Migration history ---------- */
   const toggleMigrationPanel = useCallback(() => setShowMigrationPanel((open) => !open), []);
@@ -253,12 +299,23 @@ export default function App() {
   }, [withLoading]);
 
   // `history` is passed explicitly right after generating, before state has updated.
-  const loadMigration = useCallback(async (index, history = migrationHistory) => {
+  const loadMigration = useCallback(async (index, history = migrationHistory, shared) => {
     const migration = history[index];
     if (!migration) return;
-    await showSchema(migration.schema, { kind: 'migration', name: migration.id }, migration.positions);
+    await showSchema(migration.schema, { kind: 'migration', name: migration.id }, migration.positions, shared);
     setCurrentMigrationIndex(index);
   }, [migrationHistory, showSchema]);
+
+  // fromIdx -1 means "an empty database", i.e. everything the first migration created.
+  const showComparison = useCallback(async (fromIdx, toIdx, history, signal, shared) => {
+    const from = history[fromIdx];
+    const to = history[toIdx];
+    const result = await api('/api/migrations/diff', { ...migrationRequestRef.current, from: from?.id, to: to.id }, signal);
+    const diff = { ...result, toSchema: to.schema, from: fromIdx, to: toIdx, fromLabel: result.from, toLabel: result.to };
+    await showSchema(mergeForDiff(diff), { kind: 'diff', name: `${result.from.id}..${result.to.id}` }, to.positions, shared);
+    setCurrentMigrationIndex(toIdx);
+    setDiffResult(diff);
+  }, [showSchema]);
 
   const generateMigrations = useCallback(() => migrationTask('Generating the migration history…', async (signal) => {
     const request = { connection: connectionRef.current, database: openDatabaseName() };
@@ -267,19 +324,19 @@ export default function App() {
     migrationRequestRef.current = request;
     setMigrationHistory(history.migrations);
     setMigrationDir(history.migrationDir);
-    await loadMigration(history.migrations.length - 1, history.migrations); // start at the latest
-  }), [migrationTask, loadMigration]);
+    // Start at the migration a link was made for, or else at the latest.
+    const shared = sharedRef.current;
+    const indexOf = (id) => history.migrations.findIndex((m) => m.id === id);
+    const to = shared?.migration ? indexOf(shared.migration.to) : -1;
+    if (shared) { dropSharedView(); setDbQueryParam(request.database); }
+    if (to < 0) { await loadMigration(history.migrations.length - 1, history.migrations); return; }
+    const { from } = shared.migration;
+    if (from === null || (from && indexOf(from) >= 0)) await showComparison(from === null ? -1 : indexOf(from), to, history.migrations, signal, shared);
+    else await loadMigration(to, history.migrations, shared);
+  }), [migrationTask, loadMigration, showComparison, dropSharedView]);
 
-  // fromIdx -1 means "an empty database", i.e. everything the first migration created.
-  const compareMigrations = useCallback((fromIdx, toIdx) => migrationTask('Comparing migrations…', async (signal) => {
-    const from = migrationHistory[fromIdx];
-    const to = migrationHistory[toIdx];
-    const result = await api('/api/migrations/diff', { ...migrationRequestRef.current, from: from?.id, to: to.id }, signal);
-    const diff = { ...result, toSchema: to.schema, from: fromIdx, to: toIdx, fromLabel: result.from, toLabel: result.to };
-    await showSchema(mergeForDiff(diff), { kind: 'diff', name: `${result.from.id}..${result.to.id}` }, to.positions);
-    setCurrentMigrationIndex(toIdx);
-    setDiffResult(diff);
-  }), [migrationTask, migrationHistory, showSchema]);
+  const compareMigrations = useCallback((fromIdx, toIdx) => migrationTask('Comparing migrations…', (signal) => (
+    showComparison(fromIdx, toIdx, migrationHistory, signal))), [migrationTask, migrationHistory, showComparison]);
 
   const relayout = useCallback(async (nextSpacing = spacingRef.current, randomSeed) => {
     const visible = schema.tables.filter((t) => !hiddenTables.has(t.name));
@@ -321,8 +378,11 @@ export default function App() {
     setDbError(null);
     try {
       const body = await api('/api/schema', { connection: connectionRef.current, database: name }, signal);
-      await showSchema(body, { kind: 'db', name, server: connectionRef.current.server });
-      setDbQueryParam(name);
+      const shared = sharedRef.current?.database === name ? sharedRef.current : null;
+      const waits = !!shared?.migration; // its migrations have to be generated first
+      await showSchema(body, { kind: 'db', name, server: connectionRef.current.server }, undefined, waits ? null : shared);
+      if (waits) setShowMigrationPanel(true); else dropSharedView();
+      setDbQueryParam(name, waits);
       return true;
     } catch (err) {
       if (isAbort(err)) return false; // stopped: keep showing what was there
@@ -330,12 +390,13 @@ export default function App() {
       setConnOpen(true);
       return false;
     }
-  }), [showSchema, withLoading]);
+  }), [showSchema, withLoading, dropSharedView]);
 
   const showSample = useCallback(() => {
+    dropSharedView();
     setDbQueryParam('');
     return showSchema(sampleSchema, SAMPLE_SOURCE);
-  }, [showSchema]);
+  }, [showSchema, dropSharedView]);
 
   // Lists the server's databases; on success it becomes the one in use.
   // Resolves to the list, or null if it failed or another attempt replaced it.
@@ -378,7 +439,21 @@ export default function App() {
   useEffect(() => {
     cleanSavedConnections();
     showSchema(sampleSchema, SAMPLE_SOURCE);
+    // A link pasted over this page's address only changes the fragment.
+    const onHashChange = () => { if (hasSharedView()) window.location.reload(); };
+    window.addEventListener('hashchange', onHashChange);
     (async () => {
+      const shared = await readSharedView().catch(() => {
+        alert('The view in this link can’t be read; it may have been cut off. Ask for the link again.');
+        return null;
+      });
+      if (shared && openDatabaseName()) {
+        sharedRef.current = { ...shared, database: openDatabaseName() };
+        setAwaitedDatabase(openDatabaseName());
+      } else if (shared) {
+        await showSchema(sampleSchema, SAMPLE_SOURCE, undefined, shared);
+        setDbQueryParam('');
+      }
       const defaults = await api('/api/connection').catch(() => null);
       setConnDefaults(defaults);
       if (connectAttempt.current) return; // the user was faster
@@ -386,12 +461,13 @@ export default function App() {
       const names = entry && await connect(entry);
       if (names?.includes(openDatabaseName())) loadDatabase(openDatabaseName());
     })();
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // On a small screen the panel covers much of the canvas: close it to show the result.
   const openDatabase = async (name) => {
     if (small) setConnOpen(false);
-    if (await loadDatabase(name) && small) setTimeout(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }), PANE_ANIMATION_MS);
+    if (await loadDatabase(name) && small) setTimeout(() => { if (!pendingCamera.current) fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }); }, PANE_ANIMATION_MS);
   };
   // Connects from the panel, and opens the database if it's clear which one.
   const onConnect = async (entry) => {
@@ -399,7 +475,7 @@ export default function App() {
     const interrupted = !connectionRef.current && serverKey(readSavedConnection()) === serverKey(entry) && openDatabaseName();
     const names = await connect(entry);
     if (!names) return false;
-    const wanted = [interrupted, entry.database, names.length === 1 && names[0]].find((name) => names.includes(name));
+    const wanted = [sharedRef.current?.database, interrupted, entry.database, names.length === 1 && names[0]].find((name) => names.includes(name));
     if (wanted) openDatabase(wanted);
     return true;
   };
@@ -446,16 +522,23 @@ export default function App() {
   const showData = (table) => {
     if (isSnapshot) return;
     if (dataOpen && dataTable === table) { setDataOpen(false); return; }
-    setDataTable(table);
+    selectDataTable(table);
     setDataOpen(true);
   };
+  // A foreign key value clicked in the records: show the record it references.
+  const followLink = useCallback((table, match) => {
+    const group = groups.find((g) => g.tables.includes(table));
+    if (group) toggleGroup(group.id, true); // the panel only shows visible tables
+    openRecords(table, { match });
+    actions.goToTable(table);
+  }, [groups, actions, openRecords]);
   const shownDataTable = dataTable && !hiddenTables.has(dataTable) ? dataTable : null;
   // Opening the panel shrinks the canvas: pan up if it would cover the table.
   useEffect(() => {
     if (!dataOpen || !shownDataTable) return undefined;
     const id = setTimeout(() => { // once the pane has finished opening
       const node = getInternalNode(shownDataTable);
-      if (!node) return;
+      if (!node || pendingCamera.current) return;
       const { x, y, zoom: z } = getViewport();
       const margin = 16;
       const top = node.internals.positionAbsolute.y * z + y;
@@ -469,9 +552,50 @@ export default function App() {
   const diffOpen = !!diffResult;
   useEffect(() => {
     if (!diffOpen) return undefined;
-    const id = setTimeout(() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }), PANE_ANIMATION_MS);
+    const id = setTimeout(() => { if (!pendingCamera.current) fitView({ padding: 0.12, maxZoom: 1.5, duration: 250 }); }, PANE_ANIMATION_MS);
     return () => clearTimeout(id);
   }, [diffOpen, fitView]);
+
+  /* ---------- Sharing the view ---------- */
+  const [shareMenu, setShareMenu] = useState(null); // { anchor, link, record, warnings, note }
+  // `record` ({ table, match }) shares the view with just that record open.
+  const openShareMenu = async (anchor, record) => {
+    if (source.kind === 'import') {
+      setShareMenu({ anchor, note: 'An imported diagram only exists in this browser, so a link can’t open it. Use Export diagram and share the file instead.' });
+      return;
+    }
+    const { x, y, zoom } = getViewport();
+    const { clientWidth: width, clientHeight: height } = viewportRef.current;
+    const shown = getNodes();
+    const at = (i) => (i < 0 ? null : migrationHistory[i].id);
+    const migration = !isSnapshot || currentMigrationIndex < 0 ? undefined
+      : diffResult ? { from: at(diffResult.from), to: at(diffResult.to) } : { to: at(currentMigrationIndex) };
+    try {
+      const link = await buildShareLink(databaseName, {
+        nodes: shown,
+        routes: schema.relationships.filter((r) => routes[edgeId(r)]).map((r) => ({ ...r, route: routes[edgeId(r)] })),
+        camera: { x: Math.round((width / 2 - x) / zoom), y: Math.round((height / 2 - y) / zoom), zoom: Number(zoom.toFixed(3)), width, height },
+        hidden: groups.filter((g) => hiddenGroups.has(g.id)).map((g) => g.tables[0]),
+        selected: shown.filter((n) => n.selected).map((n) => n.id),
+        panes: [showTableList && 'tables', (dataOpen || record) && 'records', showLogs && 'logs', showMigrationPanel && 'migrations'].filter(Boolean),
+        records: record || (dataTable ? { table: dataTable, ...dataQueryRef.current } : undefined),
+        migration,
+      });
+      setShareMenu({
+        anchor,
+        link,
+        record,
+        warnings: shareWarnings(source.kind === 'sample' ? null : connection),
+        note: migration && 'Whoever opens it generates the migration history first; then this migration is shown.',
+      });
+    } catch (err) {
+      alert(`Could not make a link:\n${err.message}`);
+    }
+  };
+  const openShareMenuRef = useRef(openShareMenu);
+  openShareMenuRef.current = openShareMenu;
+  const shareRecord = useCallback((anchor, record) => openShareMenuRef.current(anchor, record), []);
+  const closeShareMenu = useCallback(() => setShareMenu(null), []);
 
   /* ---------- Export / import ---------- */
   const exportJson = () => {
@@ -495,6 +619,7 @@ export default function App() {
       else if (typeof payload.diagram === 'string') imported = parseMermaidSchema(payload.diagram, payload.fkTargets);
       else throw new Error('File has neither "tables" nor a legacy "diagram" field');
       setDbQueryParam('');
+      dropSharedView();
       await showSchema(imported, { kind: 'import', name: payload.source || file.name.replace(/\.json$/, '') }, payload.positions);
     } catch (err) {
       alert(`Could not import diagram:\n${err.message}`);
@@ -678,7 +803,7 @@ export default function App() {
       open: dataOpen,
       onOpenChange: setDataOpen,
       defaultSize: 0.42,
-      content: <DataPanel key={shownDataTable} table={shownDataTable} fetchRows={fetchRows} snapshot={isSnapshot} onClose={closeData} />,
+      content: <DataPanel view={`${shownDataTable}:${dataLink?.n ?? ''}`} table={shownDataTable} initial={dataLink?.initial} queryRef={dataQueryRef} onFollow={followLink} onShareRecord={shareRecord} fetchRows={fetchRows} snapshot={isSnapshot} onClose={closeData} />,
     },
     {
       id: 'logs-pane',
@@ -718,7 +843,7 @@ export default function App() {
           onNodeMouseLeave={() => setHoveredTable(null)}
           onNodeClick={(_, n) => { setListFocus((f) => ({ name: n.id, n: (f?.n || 0) + 1 })); showData(n.id); }}
           // Dragging selects a table: an open panel follows, a closed one stays closed.
-          onNodeDragStart={(_, n) => { if (dataOpen) setDataTable(n.id); }}
+          onNodeDragStart={(_, n) => { if (dataOpen && n.id !== dataTable) selectDataTable(n.id); }}
           onPaneClick={() => { setRefsMenu(null); closeData(); }}
           onMoveStart={() => setRefsMenu(null)}
           deleteKeyCode={null}
@@ -733,7 +858,9 @@ export default function App() {
       <HoverLabel stats={tableStats} />
       {source.kind === 'sample' && (
         <button type="button" id="placeholder-banner" onClick={() => setConnOpen(true)}>
-          Sample data. <span>{connection ? 'Choose a database' : 'Connect to a database'}</span>
+          {awaitedDatabase && !connecting && !loading
+            ? <>This link shows “{awaitedDatabase}”. <span>Connect to the server that has it</span></>
+            : <>Sample data. <span>{connection ? 'Choose a database' : 'Connect to a database'}</span></>}
         </button>
       )}
     </View>
@@ -760,6 +887,8 @@ export default function App() {
       onFit={() => fitView({ padding: 0.12, maxZoom: 1.5, duration: 400 })}
       mode={mode}
       onToggleTheme={toggleTheme}
+      onShare={(rect) => (shareMenu ? closeShareMenu() : openShareMenu(rect))}
+      shareOpen={!!shareMenu}
       onExportJson={exportJson}
       onExportSql={exportSql}
       onExportPng={exportPng}
@@ -796,6 +925,7 @@ export default function App() {
           onClose={() => setGroupMenuAnchor(null)}
         />
       )}
+      {shareMenu && <ShareMenu {...shareMenu} database={databaseName} onClose={closeShareMenu} />}
       {refsMenu && (
         <ReferencesMenu
           anchor={refsMenu.anchor}

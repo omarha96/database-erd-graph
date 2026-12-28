@@ -25,8 +25,8 @@
  *     the Databases panel.
  *
  * POST bodies are { connection: { server, user, password, ssl,
- * database }, database, schema } (plus { table, search, page, pageSize } for
- * /api/rows); blank fields fall back to .env (lib/connection.js).
+ * database }, database, schema } (plus { table, search, match, sort, page,
+ * pageSize } for /api/rows); blank fields fall back to .env (lib/connection.js).
  * GET requests use .env only, with ?database= / ?schema=.
  *
  * The desktop app (desktop/src-tauri) bundles this server as a standalone
@@ -145,8 +145,8 @@ async function handleSchemaRequest(req, res, query) {
 async function handleRowsRequest(req, res, query) {
   try {
     const { body, conn, database, schema } = await requestParams(req, query, res);
-    const { table, search, page, pageSize } = body;
-    sendJson(res, 200, await fetchRows(poolFor(conn, database), { schema, table, search, page, pageSize }));
+    const { table, search, match, sort, page, pageSize } = body;
+    sendJson(res, 200, await fetchRows(poolFor(conn, database), { schema, table, search, match, sort, page, pageSize }));
   } catch (err) {
     console.error('/api/rows failed:', err.message);
     sendJson(res, 502, { error: 'Could not read records from Postgres.', detail: err.message });
